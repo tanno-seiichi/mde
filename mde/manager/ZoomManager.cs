@@ -76,8 +76,8 @@ namespace mde.manager
         /// ウィンドウの中央に倍率を少しの間表示する）。null なら知らせない。</summary>
         public Action<double> ZoomLevelShown { get; set; }
 
-        /// <summary>新しい倍率を適用した後に呼ばれる（MainWindow が、倍率に合わせて線の描き方を設定し直す。
-        /// MainWindow.ApplyEditorEdgeMode）。</summary>
+        /// <summary>新しい倍率を適用した後に呼ばれる（MainWindow が、倍率に合わせて細い線の太さを合わせ直す。
+        /// MainWindow.UpdateHairlineThickness）。</summary>
         public Action ZoomApplied { get; set; }
 
         /// <summary>利用者の操作（拡大・縮小・100%に戻す・Ctrl+ホイール）で倍率を変え（ZoomChangeWrapper 経由）、

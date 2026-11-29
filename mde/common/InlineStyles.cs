@@ -69,10 +69,6 @@ namespace mde.common
         /// <summary>書式から Tag の文字列を作った結果の記憶。</summary>
         private static readonly Dictionary<InlineStyleFlags, string> s_tagCache = new Dictionary<InlineStyleFlags, string>();
 
-        /// <summary>取り消し線・下線の組み合わせごとの TextDecorations の記憶。</summary>
-        private static readonly Dictionary<(bool Link, bool Strike, bool Under), TextDecorationCollection> s_decorationCache =
-            new Dictionary<(bool, bool, bool), TextDecorationCollection>();
-
         /// <summary>Tag（文字列）から書式を読む。書式の文字列でない時（null・LinkInfo 等・知らない名前）は None。</summary>
         /// <param name="a_tag">Run.Tag（または LinkInfo.Styles）。</param>
         /// <returns>書式。</returns>
@@ -243,47 +239,16 @@ namespace mde.common
             }
         }
 
-        /// <summary>取り消し線・下線（とリンクの下線）を重ねた TextDecorations を返す。</summary>
-        /// <param name="a_linkFlg">リンクの下線（BlockStyles.LinkTextDecorations）も含めるか。</param>
+        /// <summary>取り消し線・下線（とリンクの下線）を重ねた TextDecorations を返す（線の太さ・色は
+        /// BlockStyles.GetLineDecorations 参照）。</summary>
+        /// <param name="a_linkFlg">リンクの文字か（リンクの下線（GitHubスタイルの時）も含め、線の色をリンクの色にする）。</param>
         /// <param name="a_strikeFlg">取り消し線を含めるか。</param>
         /// <param name="a_underFlg">下線を含めるか。</param>
-        /// <returns>TextDecorations（固定済み）。</returns>
+        /// <returns>TextDecorations。</returns>
         private static TextDecorationCollection GetDecorations(bool a_linkFlg, bool a_strikeFlg, bool a_underFlg)
         {
-            // リンクの下線は表示スタイルで変わるため、リンクの時は記憶しない
-            if (!a_linkFlg)
-            {
-                lock (s_decorationCache)
-                {
-                    if (s_decorationCache.TryGetValue((false, a_strikeFlg, a_underFlg), out var cached))
-                    {
-                        return cached;
-                    }
-                }
-            }
-            var collection = new TextDecorationCollection();
-            if (a_linkFlg && null != BlockStyles.LinkTextDecorations)
-            {
-                collection.Add(BlockStyles.LinkTextDecorations);
-            }
-            // 線は 1 DIP の太さで引く（WPF 標準の線は、位置によって消えることがあるため。BlockStyles.UnderlineDecoration 参照）
-            if (a_strikeFlg)
-            {
-                collection.Add(BlockStyles.StrikethroughDecoration);
-            }
-            if (a_underFlg && !(a_linkFlg && 0 < collection.Count && !a_strikeFlg))
-            {
-                collection.Add(BlockStyles.UnderlineDecoration);
-            }
-            collection.Freeze();
-            if (!a_linkFlg)
-            {
-                lock (s_decorationCache)
-                {
-                    s_decorationCache[(false, a_strikeFlg, a_underFlg)] = collection;
-                }
-            }
-            return collection;
+            bool linkUnderlineFlg = a_linkFlg && 0 < BlockStyles.LinkTextDecorations.Count;
+            return BlockStyles.GetLineDecorations(a_linkFlg, a_underFlg || linkUnderlineFlg, a_strikeFlg);
         }
 
         /// <summary>書式の Markdown の開きの記号。</summary>

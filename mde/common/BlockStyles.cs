@@ -204,43 +204,174 @@ namespace mde.common
         /// <summary>太字の太さ（VSCodeスタイルは少し細い太字）。</summary>
         public static FontWeight BoldFontWeight => VsCodeStyleFlg ? FontWeights.SemiBold : FontWeights.Bold;
 
-        /// <summary>リンクの文字の線（GitHubスタイルは下線、VSCodeスタイルは下線なし）。</summary>
-        public static TextDecorationCollection LinkTextDecorations => VsCodeStyleFlg ? m_noTextDecorations : UnderlineDecorations;
-
         /// <summary>
-        /// 下線・取り消し線（リンクの下線、&lt;u&gt;下線&lt;/u&gt;・~~取り消し線~~ の線）。WPF 標準の TextDecorations.Underline・
-        /// Strikethrough は、フォントが決める太さ（メイリオの 16px では 1px 未満）で線を引く。編集ペインの文書は、罫線をくっきり
-        /// 描くために、なめらかに描く処理を止めている（MainWindow.ApplyEditorEdgeMode）ため、1px 未満の線は、行の位置が画面の
-        /// ピクセルの境目にかかると1ピクセルも塗られずに消えてしまう（文書の中の位置によって、リンクの下線が出たり消えたりして
-        /// いた）。線の太さを 1 DIP（PenThicknessUnit を Pixel にし、Pen は指定しない。Pen を指定しない時の太さは 1 で、
-        /// 色は文字の色）にして、どの位置でも少なくとも1ピクセルは塗られるようにする。線の位置はフォントが決める位置のまま。
+        /// 細い線（表の罫線・見出しの下線・水平線・コードブロックの枠・文字の下線・取り消し線）の太さ（DIP）。
+        /// 編集ペインの文書は、線をくっきり描く（ぼかさない）ため、なめらかに描く処理を止めている（MainWindow.ApplyEditorEdgeMode）。
+        /// 表示倍率（ZoomManager。編集ペイン全体を拡大・縮小する）を掛けると線の太さも変わり、1ピクセルより細くなると、行の位置に
+        /// よって1ピクセルも塗られずに消え、1ピクセルより太くなると、位置によって1ピクセルだったり2ピクセルだったりする。
+        /// そこで、線の太さを「画面のピクセル数（Windows の拡大率 100% で1ピクセル。150% で2ピクセル等）÷（Windows の拡大率×
+        /// 表示倍率）」にして、表示倍率によらず、いつも同じピクセル数の線にする（ComputeHairlineThickness）。表示倍率・Windows の
+        /// 拡大率が変わった時に、MainWindow が SetHairlineThickness で変え、文書の中の線も描き直す（ReplaceHairlines）。
+        /// 線の太さは全体で1つの値のため、ウィンドウを切り替えた時（そのウィンドウの値にする）にも MainWindow が設定する。
         /// </summary>
-        public static readonly TextDecoration UnderlineDecoration = CreateDecoration(TextDecorationLocation.Underline);
+        public static double HairlineThickness { get; private set; } = 1;
 
-        /// <summary>取り消し線（UnderlineDecoration の説明を参照）。</summary>
-        public static readonly TextDecoration StrikethroughDecoration = CreateDecoration(TextDecorationLocation.Strikethrough);
-
-        /// <summary>下線だけの TextDecorationCollection（UnderlineDecoration の説明を参照）。</summary>
-        public static readonly TextDecorationCollection UnderlineDecorations = CreateDecorations(UnderlineDecoration);
-
-        /// <summary>太さが 1 DIP の線を作る（UnderlineDecoration の説明を参照）。</summary>
-        /// <param name="a_location">線の位置（下線・取り消し線）。</param>
-        /// <returns>固定した（Freeze した）TextDecoration。</returns>
-        private static TextDecoration CreateDecoration(TextDecorationLocation a_location)
+        /// <summary>細い線の太さを変える（HairlineThickness の説明を参照）。これから作る線に使われる。</summary>
+        /// <param name="a_thickness">線の太さ（DIP）。</param>
+        public static void SetHairlineThickness(double a_thickness)
         {
-            var decoration = new TextDecoration { Location = a_location, PenThicknessUnit = TextDecorationUnit.Pixel };
-            decoration.Freeze();
-            return decoration;
+            HairlineThickness = a_thickness;
         }
 
-        /// <summary>線1本だけの TextDecorationCollection を作る。</summary>
-        /// <param name="a_decoration">線。</param>
-        /// <returns>固定した（Freeze した）TextDecorationCollection。</returns>
-        private static TextDecorationCollection CreateDecorations(TextDecoration a_decoration)
+        /// <summary>細い線の太さ（DIP）を求める（HairlineThickness の説明を参照）。</summary>
+        /// <param name="a_pixelsPerDip">Windows の拡大率（1 DIP あたりの画面のピクセル数）。</param>
+        /// <param name="a_zoomLevel">表示倍率（1 が 100%）。</param>
+        /// <returns>線の太さ（DIP）。</returns>
+        public static double ComputeHairlineThickness(double a_pixelsPerDip, double a_zoomLevel)
         {
-            var collection = new TextDecorationCollection { a_decoration };
-            collection.Freeze();
-            return collection;
+            if (!(0 < a_pixelsPerDip) || !(0 < a_zoomLevel))
+            {
+                return 1;
+            }
+            double pixels = Math.Max(1, Math.Round(a_pixelsPerDip, MidpointRounding.AwayFromZero));
+            return pixels / (a_pixelsPerDip * a_zoomLevel);
+        }
+
+        /// <summary>
+        /// 文字の下線・取り消し線の色（文字の色）。文字の色の設定（メニュー「表示」→「文字の色」。MainWindow.ApplyTextColor）で
+        /// 色を変える、共有のブラシ。線の太さを指定するには Pen を使う必要があり、Pen の色は文字の色を自動では使わないため、
+        /// 本文の文字の色を使う（引用の中の文字の下線も、本文の文字の色になる）。リンクの線は、リンクの色（MarkdownConverter.LinkBrush）。
+        /// </summary>
+        public static readonly SolidColorBrush TextDecorationBrush = new SolidColorBrush(Color.FromRgb(0x33, 0x33, 0x33));
+
+        /// <summary>線の太さ・リンクかどうか・下線・取り消し線の組み合わせごとの TextDecorations の記憶。</summary>
+        private static readonly Dictionary<(double Thickness, bool Link, bool Under, bool Strike), TextDecorationCollection> s_lineDecorationCache =
+            new Dictionary<(double, bool, bool, bool), TextDecorationCollection>();
+
+        /// <summary>
+        /// 下線・取り消し線の TextDecorations を返す。線の太さは HairlineThickness（PenThicknessUnit を Pixel にした Pen の太さ。
+        /// WPF 標準の TextDecorations.Underline 等は、フォントが決める太さ（メイリオの 16px では 1px 未満）で引くため、位置によって
+        /// 消えていた）。線の位置はフォントが決める位置のまま。色は、リンクならリンクの色、それ以外は文字の色（TextDecorationBrush）。
+        /// ブラシは色を変えるために固定（Freeze）しないため、返す TextDecorations も固定しない（同じものを使い回す）。
+        /// </summary>
+        /// <param name="a_linkFlg">リンクの文字か（線の色をリンクの色にする）。</param>
+        /// <param name="a_underFlg">下線を引くか。</param>
+        /// <param name="a_strikeFlg">取り消し線を引くか。</param>
+        /// <returns>TextDecorations。どちらも引かない時は空。</returns>
+        public static TextDecorationCollection GetLineDecorations(bool a_linkFlg, bool a_underFlg, bool a_strikeFlg)
+        {
+            var key = (HairlineThickness, a_linkFlg, a_underFlg, a_strikeFlg);
+            lock (s_lineDecorationCache)
+            {
+                if (s_lineDecorationCache.TryGetValue(key, out var cached))
+                {
+                    return cached;
+                }
+                var pen = new Pen(a_linkFlg ? MarkdownConverter.LinkBrush : TextDecorationBrush, HairlineThickness);
+                var collection = new TextDecorationCollection();
+                if (a_underFlg)
+                {
+                    collection.Add(new TextDecoration(TextDecorationLocation.Underline, pen, 0, TextDecorationUnit.FontRecommended,
+                        TextDecorationUnit.Pixel));
+                }
+                if (a_strikeFlg)
+                {
+                    collection.Add(new TextDecoration(TextDecorationLocation.Strikethrough, pen, 0, TextDecorationUnit.FontRecommended,
+                        TextDecorationUnit.Pixel));
+                }
+                s_lineDecorationCache[key] = collection;
+                return collection;
+            }
+        }
+
+        /// <summary>リンクの文字の線（GitHubスタイルは下線、VSCodeスタイルは下線なし）。</summary>
+        public static TextDecorationCollection LinkTextDecorations => VsCodeStyleFlg ? m_noTextDecorations : GetLineDecorations(true, true, false);
+
+        /// <summary>
+        /// 文書の中の細い線を、a_olds のどれかの太さから、今の太さ（HairlineThickness）に描き直す（表示倍率・Windows の拡大率が変わった時。
+        /// HairlineThickness の説明を参照）。ブロック・表のセルの枠の線で a_old の太さの辺を今の太さにし、文字の下線・取り消し線は
+        /// 今の太さで作り直す（GetLineDecorations）。引用の左の線等、太い線は変えない。
+        /// </summary>
+        /// <param name="a_document">文書。</param>
+        /// <param name="a_old">今までの線の太さ（DIP）。</param>
+        public static void ReplaceHairlines(FlowDocument a_document, IEnumerable<double> a_olds)
+        {
+            double newThickness = HairlineThickness;
+            double[] olds = a_olds.Where(o => 1e-9 <= Math.Abs(o - newThickness)).ToArray();
+            if (null == a_document || 0 == olds.Length)
+            {
+                return;
+            }
+            Thickness replace(Thickness a_value)
+            {
+                double side(double a_side) => olds.Any(o => Math.Abs(a_side - o) < 1e-9) ? newThickness : a_side;
+                return new Thickness(side(a_value.Left), side(a_value.Top), side(a_value.Right), side(a_value.Bottom));
+            }
+            void inlines(InlineCollection a_inlines)
+            {
+                foreach (Inline inline in a_inlines)
+                {
+                    if (inline is Span span)
+                    {
+                        inlines(span.Inlines);
+                        continue;
+                    }
+                    var decorations = inline.ReadLocalValue(Inline.TextDecorationsProperty) as TextDecorationCollection;
+                    if (null == decorations || 0 == decorations.Count)
+                    {
+                        continue;
+                    }
+                    bool underFlg = decorations.Any(d => TextDecorationLocation.Underline == d.Location);
+                    bool strikeFlg = decorations.Any(d => TextDecorationLocation.Strikethrough == d.Location);
+                    inline.TextDecorations = GetLineDecorations(inline.Tag is LinkInfo, underFlg, strikeFlg);
+                }
+            }
+            void blocks(IEnumerable<Block> a_blocks)
+            {
+                foreach (Block block in a_blocks)
+                {
+                    Thickness border = block.BorderThickness;
+                    Thickness replaced = replace(border);
+                    if (replaced != border)
+                    {
+                        block.BorderThickness = replaced;
+                    }
+                    switch (block)
+                    {
+                        case Paragraph paragraph:
+                            inlines(paragraph.Inlines);
+                            break;
+                        case List list:
+                            foreach (ListItem item in list.ListItems)
+                            {
+                                blocks(item.Blocks);
+                            }
+                            break;
+                        case Section section:
+                            blocks(section.Blocks);
+                            break;
+                        case Table table:
+                            foreach (TableRowGroup group in table.RowGroups)
+                            {
+                                foreach (TableRow row in group.Rows)
+                                {
+                                    foreach (TableCell cell in row.Cells)
+                                    {
+                                        Thickness cellBorder = cell.BorderThickness;
+                                        Thickness cellReplaced = replace(cellBorder);
+                                        if (cellReplaced != cellBorder)
+                                        {
+                                            cell.BorderThickness = cellReplaced;
+                                        }
+                                        blocks(cell.Blocks);
+                                    }
+                                }
+                            }
+                            break;
+                    }
+                }
+            }
+            blocks(a_document.Blocks);
         }
 
         /// <summary>表の見出しの行の背景（VSCodeスタイルは背景なし＝null）。</summary>
@@ -347,7 +478,7 @@ namespace mde.common
                 if (a_level <= 2)
                 {
                     a_p.BorderBrush = m_vsCodeSeparator;
-                    a_p.BorderThickness = new Thickness(0, 0, 0, 1);
+                    a_p.BorderThickness = new Thickness(0, 0, 0, HairlineThickness);
                     a_p.Padding = new Thickness(0, 0, 0, size * 0.3);
                 }
                 else
@@ -379,7 +510,7 @@ namespace mde.common
                     // 大見出し・中見出しの下の線は、mdew・mdee と同じ 1px の #B4B4B4（以前は 0.75・0.5px で、薄く見えていた）。
                     // 線はピクセルに合わせてくっきり描く（MainWindow.ApplyEditorEdgeMode）
                     a_p.BorderBrush = m_cellBorder;
-                    a_p.BorderThickness = new Thickness(0, 0, 0, 1);
+                    a_p.BorderThickness = new Thickness(0, 0, 0, HairlineThickness);
                     a_p.Padding = new Thickness(0, 0, 0, 4);
                 }
                 else
@@ -419,13 +550,13 @@ namespace mde.common
             {
                 a_p.Padding = new Thickness(16, 8, 16, 8);
                 a_p.Margin = new Thickness(0, 4, 0, 14);
-                a_p.BorderThickness = new Thickness(1);
+                a_p.BorderThickness = new Thickness(HairlineThickness);
             }
             else
             {
                 a_p.Padding = new Thickness(16, 8, 16, 0);
                 a_p.Margin = new Thickness(0, 4, 0, 0);
-                a_p.BorderThickness = new Thickness(1, 1, 1, 0);
+                a_p.BorderThickness = new Thickness(HairlineThickness, HairlineThickness, HairlineThickness, 0);
             }
             string codeBlockLabel = Loc.T("コードブロック", "Code block");
             ToolTipService.SetToolTip(a_p, string.IsNullOrEmpty(a_language) ? codeBlockLabel : codeBlockLabel + " (" + a_language + ")");
@@ -463,13 +594,13 @@ namespace mde.common
             {
                 a_p.Padding = new Thickness(16, 0, 16, 8);
                 a_p.Margin = new Thickness(0, 0, 0, 14);
-                a_p.BorderThickness = new Thickness(1, 0, 1, 1);
+                a_p.BorderThickness = new Thickness(HairlineThickness, 0, HairlineThickness, HairlineThickness);
             }
             else
             {
                 a_p.Padding = new Thickness(16, 0, 16, 0);
                 a_p.Margin = new Thickness(0);
-                a_p.BorderThickness = new Thickness(1, 0, 1, 0);
+                a_p.BorderThickness = new Thickness(HairlineThickness, 0, HairlineThickness, 0);
             }
         }
 
@@ -481,7 +612,7 @@ namespace mde.common
             a_p.Tag = new HorizontalRuleInfo();
             a_p.FontSize = 1;
             a_p.BorderBrush = VsCodeStyleFlg ? m_vsCodeSeparator : m_cellBorder;
-            a_p.BorderThickness = new Thickness(0, 1, 0, 0);
+            a_p.BorderThickness = new Thickness(0, HairlineThickness, 0, 0);
             a_p.Margin = VsCodeStyleFlg ? new Thickness(0, 16.8, 0, 16.8) : new Thickness(0, 14, 0, 14);
             a_p.Padding = new Thickness(0);
         }
@@ -842,7 +973,7 @@ namespace mde.common
                 bool lastChunkFlg = ci == a_chunks.Count - 1;
                 List<TableRow> chunkRows = TableChunks.GetRows(new[] { chunk });
                 // 表自身の外周：GitHub スタイルは上辺（先頭のかたまりだけ）・左辺を1回だけ描く。VSCode スタイルは描かない
-                var frame = VsCodeStyleFlg ? new Thickness(0) : new Thickness(1, 0 == ci ? 1 : 0, 0, 0);
+                var frame = VsCodeStyleFlg ? new Thickness(0) : new Thickness(HairlineThickness, 0 == ci ? HairlineThickness : 0, 0, 0);
                 Brush frameBrush = VsCodeStyleFlg ? null : a_borderBrush;
                 for (int r = 0; r < chunkRows.Count; r++, rowIndex++)
                 {
@@ -859,13 +990,13 @@ namespace mde.common
                             bool headerFlg = 0 == rowIndex;
                             bool lastRowFlg = rowIndex == rows.Count - 1;
                             brush = headerFlg ? m_vsCodeTableHeaderBorder : m_vsCodeSeparator;
-                            thickness = new Thickness(0, 0, 0, headerFlg || !lastRowFlg ? 1 : 0);
+                            thickness = new Thickness(0, 0, 0, headerFlg || !lastRowFlg ? HairlineThickness : 0);
                         }
                         else
                         {
-                            // 全セルの右辺・下辺に、同じ太さ（1）の罫線を描く（ヘッダー行も同じ）
+                            // 全セルの右辺・下辺に、同じ太さ（細い線。HairlineThickness）の罫線を描く（ヘッダー行も同じ）
                             brush = a_borderBrush;
-                            thickness = new Thickness(0, 0, 1, 1);
+                            thickness = new Thickness(0, 0, HairlineThickness, HairlineThickness);
                         }
                         if (boundaryRowFlg)
                         {

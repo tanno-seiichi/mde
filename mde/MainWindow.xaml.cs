@@ -288,8 +288,8 @@ namespace mde
             m_zoomManager = new ZoomManager(m_editor, m_sourceEditor, m_zoomLabelBtn, m_savedSettings.ZoomLevel);
             m_zoomManager.ZoomChangeWrapper = ChangeZoomKeepingTopLine;
             m_zoomManager.ZoomLevelShown = ShowZoomToast;
-            // 表示倍率を変えた時は、線の描き方も設定し直す（ApplyEditorEdgeMode 参照）
-            m_zoomManager.ZoomApplied = ApplyEditorEdgeMode;
+            // 表示倍率を変えた時は、細い線の太さも合わせ直す（UpdateHairlineThickness 参照）
+            m_zoomManager.ZoomApplied = UpdateHairlineThickness;
             m_linkHoverUnderline = new LinkHoverUnderline(m_editor);
             // 文書の上の余白（EditorTopPadding）は、RichTextBox の Padding ではなく FlowDocument の PagePadding に付ける。
             // Padding の部分はスクロールしない枠の内側の余白になり、スクロールした時に文字がその余白の下端で切れて、編集
@@ -305,7 +305,11 @@ namespace mde
             // 文書の先頭の段落が変わったら（見出し⇔本文等）、上の余白を付け直す（EditorTopPadding 参照）
             m_editor.TextChanged += (s, e) => ApplyEditorTopPadding();
             // 線の描き方（ApplyEditorEdgeMode）は、編集ペインのスクロール領域ができてから付ける
-            m_editor.Loaded += (s, e) => ApplyEditorEdgeMode();
+            m_editor.Loaded += (s, e) =>
+            {
+                ApplyEditorEdgeMode();
+                UpdateHairlineThickness();
+            };
             m_requireCtrlForLinkClickFlg = m_savedSettings.RequireCtrlForLinkClickFlg;
             m_preserveSourceLineBreaksFlg = m_savedSettings.PreserveSourceLineBreaksFlg;
             // メニュー「表示」→「列幅を補正する」は無くした（mdew・mdee と同じく、表の列幅は常に内容に合わせる）。以前の版で
@@ -1317,7 +1321,7 @@ namespace mde
             // Undo 履歴の深さを数え、見出し・太字等の意味情報（Tag）を Undo／Redo に合わせて戻す。入力中の自動変換（この中で
             // さらに文書が変わる）より先に呼ぶ必要があるため、一番最初に呼ぶ（SemanticUndoTracker.NotifyTextChanged）。
             // PDFの書き出しの間は、Undo 履歴への記録を止めている（PauseUndoRecording）ため数えない
-            if (!m_exportingPdfFlg)
+            if (!m_exportingPdfFlg && !m_updatingHairlineFlg)
             {
                 m_semanticUndoTracker?.NotifyTextChanged(a_args);
             }
@@ -1348,6 +1352,11 @@ namespace mde
             if ((UndoAction.Undo == a_args.UndoAction || UndoAction.Redo == a_args.UndoAction) && null != m_imageManager)
             {
                 m_imageManager.RestoreImagesAfterUndo(m_editor.Document);
+            }
+            // 元に戻す・やり直しで戻ってきた細い線も、今の太さで描き直す（RepairHairlinesAfterUndo）
+            if (UndoAction.Undo == a_args.UndoAction || UndoAction.Redo == a_args.UndoAction)
+            {
+                RepairHairlinesAfterUndo();
             }
 
             if (m_isSourceModeFlg)
@@ -4246,6 +4255,11 @@ namespace mde
                 }
             }
 
+            // 細い線（見出しの下線・コードブロックの枠・文字の下線等）は、書き出す間だけ、表示倍率に合わせた太さから 1 にする
+            // （UpdateHairlineThickness。書き出しには表示倍率は関係ないため）。書き出し後に画面用の太さへ戻す
+            double screenHairlineThickness = m_hairlineThickness;
+            SetDocumentHairlineThickness(1);
+
             // 表の罫線は、書き出す間だけ少し濃い灰色・同じ太さ（BlockStyles.PRINT_TABLE_BORDER_THICKNESS）に
             // そろえる（画面用の線のままだと、PDFで一部消えたり、一部だけ太く見えたりするため。
             // 詳細は BlockStyles.ApplyPrintTableBorders）。書き出し後に画面用の線へ戻す。
@@ -4369,6 +4383,7 @@ namespace mde
                 {
                     restore();
                 }
+                SetDocumentHairlineThickness(screenHairlineThickness);
                 foreach (var kv in originalImageSizes)
                 {
                     kv.Key.Width = kv.Value.Width;
@@ -5578,6 +5593,8 @@ namespace mde
             Resources["MenuText"] = menuTextBrush;
             m_editorContextMenu.Resources["MenuText"] = menuTextBrush;
             m_sourceEditorContextMenu.Resources["MenuText"] = menuTextBrush;
+            // 文字の下線・取り消し線の色（BlockStyles.TextDecorationBrush）も文字の色に合わせる
+            BlockStyles.TextDecorationBrush.Color = textBrush.Color;
             MarkdownConverter.LinkBrush.Color = BlockStyles.VsCodeStyleFlg
                 ? Color.FromRgb(0x00, 0x6A, 0xB1)
                 : a_softFlg ? Color.FromRgb(0x41, 0x83, 0xC4) : Color.FromRgb(0x09, 0x69, 0xDA);
@@ -5638,38 +5655,125 @@ namespace mde
         /// 消えることがあったため VSCodeスタイルの時だけにしていたが、1px にしたため、どちらのスタイルでもくっきり描く。くっきり描く設定は、その要素の中のすべてに効き、中の一部だけ元に戻すことはできないため、
         /// エディタ全体（スクロールバーを含む）ではなく、文書を表示する部分（スクロール領域の ScrollContentPresenter。
         /// スクロールバーはその外にある）だけに付ける（スクロールバーの矢印・つまみの角が、ギザギザにならないように）。
-        /// ただし、表示倍率を 100% より小さくした時（Windows の拡大率を掛けても、1 DIP が画面の1ピクセルより細くなる時）は、
-        /// くっきり描かない（なめらかに描く）。1ピクセルより細い線は、くっきり描くと、行の位置によって1ピクセルも塗られずに
-        /// 消えてしまう（表の罫線・リンクの下線等が、ところどころ消えていた）。表示倍率を変えた時（ZoomManager.ZoomApplied）・
-        /// Windows の拡大率が変わった時（OnDpiChanged）にも呼ぶ。</summary>
+        /// 線の太さは、表示倍率・Windows の拡大率によらず、いつも同じピクセル数にする（BlockStyles.HairlineThickness。
+        /// 1ピクセルより細い線は、くっきり描くと、行の位置によって1ピクセルも塗られずに消えてしまうため。UpdateHairlineThickness）。</summary>
         private void ApplyEditorEdgeMode()
         {
             var presenter = FindVisualChild<ScrollContentPresenter>(m_editor);
-            if (null == presenter)
-            {
-                return;
-            }
-            double pixelsPerDip = VisualTreeHelper.GetDpi(m_editor).PixelsPerDip;
-            double zoomLevel = null == m_zoomManager ? 1 : m_zoomManager.ZoomLevel;
-            // 1 DIP の線が、画面の1ピクセル以上の太さになるか（誤差を見込んで、わずかに小さい値と比べる）
-            if (0.999 <= pixelsPerDip * zoomLevel)
+            if (null != presenter)
             {
                 RenderOptions.SetEdgeMode(presenter, EdgeMode.Aliased);
             }
-            else
+        }
+
+        /// <summary>このウィンドウの文書の細い線の太さ（DIP。BlockStyles.HairlineThickness の説明を参照）。</summary>
+        private double m_hairlineThickness = BlockStyles.HairlineThickness;
+
+        /// <summary>このウィンドウの文書で、これまでに使った細い線の太さ（元に戻す（Undo）で、前の太さの線が戻ってくることがあるため。
+        /// RepairHairlinesAfterUndo）。</summary>
+        private readonly HashSet<double> m_usedHairlineThicknesses = new HashSet<double> { 1, BlockStyles.HairlineThickness };
+
+        /// <summary>細い線の太さを描き直している間か（EditorTextChanged で、元に戻すの履歴を数えないため）。</summary>
+        private bool m_updatingHairlineFlg;
+
+        /// <summary>元に戻す（Undo）・やり直し（Redo）の後の、細い線の描き直しを予約済みか（RepairHairlinesAfterUndo）。</summary>
+        private bool m_hairlineRepairScheduledFlg;
+
+        /// <summary>
+        /// 細い線（表の罫線・リンクの下線等）の太さを、今の表示倍率・Windows の拡大率に合わせる（表示倍率を変えた時
+        /// （ZoomManager.ZoomApplied）・Windows の拡大率が変わった時（OnDpiChanged）・編集ペインを表示した時）。
+        /// 線の太さを、表示倍率によらず、いつも同じピクセル数にする（BlockStyles.HairlineThickness の説明を参照）。
+        /// </summary>
+        private void UpdateHairlineThickness()
+        {
+            double pixelsPerDip = VisualTreeHelper.GetDpi(m_editor).PixelsPerDip;
+            double zoomLevel = null == m_zoomManager ? 1 : m_zoomManager.ZoomLevel;
+            double thickness = BlockStyles.ComputeHairlineThickness(pixelsPerDip, zoomLevel);
+            if (Math.Abs(thickness - m_hairlineThickness) < 1e-9)
             {
-                presenter.ClearValue(RenderOptions.EdgeModeProperty);
+                BlockStyles.SetHairlineThickness(thickness);
+                return;
+            }
+            RunHairlineUpdate(() => SetDocumentHairlineThickness(thickness));
+        }
+
+        /// <summary>細い線の描き直しを行う。文書の線の太さを変えるのは見た目だけのため、未保存の印を付けず
+        /// （RunWithoutDirtyMarking）、元に戻すの履歴にも残さない（PauseUndoRecording）。</summary>
+        /// <param name="a_action">描き直す処理。</param>
+        private void RunHairlineUpdate(Action a_action)
+        {
+            RunWithoutDirtyMarking(() =>
+            {
+                Action resumeUndoRecording = PauseUndoRecording();
+                try
+                {
+                    a_action();
+                }
+                finally
+                {
+                    resumeUndoRecording();
+                }
+            });
+        }
+
+        /// <summary>
+        /// 元に戻す（Undo）・やり直し（Redo）の後：戻ってきた部分の細い線を、今の太さで描き直す（別の表示倍率の時に消した表等は、
+        /// その時の太さの線のまま戻ってくるため）。元に戻すの処理が終わってから行う（その中で文書を変えないため）。
+        /// </summary>
+        private void RepairHairlinesAfterUndo()
+        {
+            if (m_hairlineRepairScheduledFlg)
+            {
+                return;
+            }
+            m_hairlineRepairScheduledFlg = true;
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                m_hairlineRepairScheduledFlg = false;
+                if (m_isSourceModeFlg || m_exportingPdfFlg)
+                {
+                    return;
+                }
+                RunHairlineUpdate(() => SetDocumentHairlineThickness(m_hairlineThickness));
+            }), System.Windows.Threading.DispatcherPriority.Background);
+        }
+
+        /// <summary>このウィンドウの文書の細い線を、指定した太さで描き直し、これから作る線もその太さにする
+        /// （BlockStyles.ReplaceHairlines）。未保存の印・元に戻すの履歴は、呼び出し側で止めておくこと。</summary>
+        /// <param name="a_thickness">線の太さ（DIP）。</param>
+        private void SetDocumentHairlineThickness(double a_thickness)
+        {
+            m_usedHairlineThicknesses.Add(m_hairlineThickness);
+            m_hairlineThickness = a_thickness;
+            BlockStyles.SetHairlineThickness(a_thickness);
+            m_updatingHairlineFlg = true;
+            try
+            {
+                BlockStyles.ReplaceHairlines(m_editor.Document, m_usedHairlineThicknesses);
+            }
+            finally
+            {
+                m_updatingHairlineFlg = false;
             }
         }
 
-        /// <summary>Windows の拡大率（このウィンドウのある画面の拡大率）が変わった時：線の描き方を設定し直す
-        /// （ApplyEditorEdgeMode 参照）。</summary>
+        /// <summary>Windows の拡大率（このウィンドウのある画面の拡大率）が変わった時：細い線の太さを合わせ直す
+        /// （UpdateHairlineThickness）。</summary>
         /// <param name="a_oldDpi">変わる前の拡大率。</param>
         /// <param name="a_newDpi">変わった後の拡大率。</param>
         protected override void OnDpiChanged(DpiScale a_oldDpi, DpiScale a_newDpi)
         {
             base.OnDpiChanged(a_oldDpi, a_newDpi);
-            ApplyEditorEdgeMode();
+            UpdateHairlineThickness();
+        }
+
+        /// <summary>ウィンドウが選ばれた時：細い線の太さ（全体で1つの値）を、このウィンドウの値にする（これから作る線に使う。
+        /// BlockStyles.HairlineThickness の説明を参照）。</summary>
+        /// <param name="a_args">イベントの引数。</param>
+        protected override void OnActivated(EventArgs a_args)
+        {
+            base.OnActivated(a_args);
+            BlockStyles.SetHairlineThickness(m_hairlineThickness);
         }
 
         /// <summary>
