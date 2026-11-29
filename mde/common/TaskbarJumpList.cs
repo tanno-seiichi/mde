@@ -41,7 +41,7 @@ namespace mde.common
     {
         /// <summary>mde のアプリの ID。msi\File.wxs のスタートメニューのショートカットの System.AppUserModel.ID と
         /// 同じにすること（違うと、タスクバーにピン留めしたアイコンと、起動したウィンドウのアイコン・ジャンプリストが分かれる）。</summary>
-        public const string APP_USER_MODEL_ID = "mde-tools.mde";
+        public const string APP_USER_MODEL_ID = "mde";
 
         /// <summary>SHAddToRecentDocs の、パスを Unicode の文字列で渡す指定。</summary>
         private const uint SHARD_PATHW = 0x00000003;

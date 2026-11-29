@@ -854,6 +854,7 @@ namespace mde.editor
                     Title = li.Title,
                     IsEmailAutoLinkFlg = li.IsEmailAutoLinkFlg,
                     IsBareEmailFlg = li.IsBareEmailFlg,
+                    IsBareUrlFlg = li.IsBareUrlFlg,
                     Styles = li.Styles
                 };
             }

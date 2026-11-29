@@ -313,6 +313,9 @@ An email address in the form `<name@example.com>` becomes a link automatically (
 An email address written as it is in the text (`name@example.com`) is also shown as a mailto link (the same as
 GitHub; it is saved as written, without `< >`). When you type one, it becomes a link when you type a space or a
 punctuation mark after it, or press Enter.
+A URL written as it is in the text (one that starts with `http://` or `https://`, such as `https://example.com`)
+is also shown as a link in the same way, and is saved as written. A punctuation mark (such as `.` or `,`) right
+after the URL is not part of the link.
 Links are shown in blue with an underline, and by default a click opens them. Rest the mouse pointer on a link to
 see its URL in a tooltip.
 

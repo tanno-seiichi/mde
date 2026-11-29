@@ -161,6 +161,11 @@ namespace mde.common
         /// リンクの文字をそのまま書き戻す（MarkdownConverter.AppendInlinesMarkdown参照）。</summary>
         public bool IsBareEmailFlg { get; set; }
 
+        /// <summary>true の場合、文中にそのまま（山括弧なしで）書かれた URL（http:// ・ https:// で始まるもの）から作った
+        /// リンクであることを示す（表示だけリンクにする。GitHub と同じ）。保存時はリンクの文字をそのまま書き戻す
+        /// （MarkdownConverter.LinkRunToMarkdown参照）。</summary>
+        public bool IsBareUrlFlg { get; set; }
+
         /// <summary>リンクに重ねた書式（太字等。InlineStyles.ToTag の形の文字列。無い時は null）。
         /// 「**[文字](URL)**」のように、書式の中にあるリンクを読み込んだ時や、リンクに書式を付けた時に設定する。</summary>
         public string Styles { get; set; }

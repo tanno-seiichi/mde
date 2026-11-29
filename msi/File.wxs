@@ -51,7 +51,7 @@
 		     あるため、mde を既定のアプリにしている場合もそのまま mde で開ける。ユーザーごとの登録を扱うため、上の
 		     コンポーネントとは分け、KeyPath もユーザーごとの値にする（同じコンポーネントにすると ICE57 のエラーになる）。 -->
 		<Component Id="UserApplicationsCleanup.Component" Directory="INSTALLFOLDER" Guid="*">
-			<RegistryValue Root="HKCU" Key="Software\mde-tools\mde" Name="UserApplicationsCleanup" Type="integer" Value="1" KeyPath="yes" />
+			<RegistryValue Root="HKCU" Key="Software\tanno-seiichi\mde" Name="UserApplicationsCleanup" Type="integer" Value="1" KeyPath="yes" />
 			<RemoveRegistryKey Root="HKCU" Key="Software\Classes\Applications\mde.exe" Action="removeOnUninstall" />
 		</Component>
 
@@ -75,7 +75,7 @@
 			<Shortcut Id="StartMenuShortcut" Name="mde" Target="[INSTALLFOLDER]mde.exe" WorkingDirectory="INSTALLFOLDER" >
 				<!-- アプリの ID。mde 自身も起動した直後に同じ ID を設定する（common\TaskbarJumpList.cs の APP_USER_MODEL_ID）。
 				     変える時は両方を同じにすること（違うと、タスクバーのアイコンが分かれる） -->
-				<ShortcutProperty Key="System.AppUserModel.ID" Value="tanno-seiichi.mde"/>
+				<ShortcutProperty Key="System.AppUserModel.ID" Value="mde"/>
 			</Shortcut>
 
 			<RemoveFolder Id="RemoveProgramMenuDir" Directory="ProgramMenuDir" On="uninstall" />

@@ -482,6 +482,7 @@ namespace mde.editor
                         Title = li.Title,
                         IsEmailAutoLinkFlg = li.IsEmailAutoLinkFlg,
                         IsBareEmailFlg = li.IsBareEmailFlg,
+                        IsBareUrlFlg = li.IsBareUrlFlg,
                         Styles = InlineStyles.ToTag(a_flags & InlineStyles.STACKABLE_MASK)
                     },
                     ToolTip = a_original.ToolTip
@@ -1019,9 +1020,10 @@ namespace mde.editor
                 m_originalTextTracker.Invalidate(ContextLinkRun.ContentStart);
                 li.Url = dlg.Url;
                 li.IsAutoLinkFlg = false;
-                // リンク先を指定し直したので、文中にそのまま書かれたメールアドレスではなくなる
+                // リンク先を指定し直したので、文中にそのまま書かれたメールアドレス・URL ではなくなる
                 // （保存時は [文字](URL) の形で書き出す）
                 li.IsBareEmailFlg = false;
+                li.IsBareUrlFlg = false;
                 ContextLinkRun.ToolTip = dlg.Url;
                 m_markDirty();
             }
@@ -1615,9 +1617,9 @@ namespace mde.editor
                     match = null;
                 }
             }
-            if (null == style && TryLinkifyBareEmail(caret, segments, true))
+            if (null == style && (TryLinkifyBareEmail(caret, segments, true) || TryLinkifyBareUrl(caret, segments, true)))
             {
-                // 文中にそのまま書いたメールアドレスの後ろに、空白・句読点等を打った
+                // 文中にそのまま書いたメールアドレス・URL の後ろに、空白・句読点等を打った
                 return true;
             }
             if (null == style)
@@ -1793,11 +1795,11 @@ namespace mde.editor
         }
 
         /// <summary>
-        /// Enterキーを押す直前に呼ぶ：キャレットの直前に書いたメールアドレスを、mailtoのリンクにする
-        /// （TryLinkifyBareEmail参照。読み込んだ時と同じ表示にするため）。
+        /// Enterキーを押す直前に呼ぶ：キャレットの直前に書いたメールアドレス・URL を、リンクにする
+        /// （TryLinkifyBareEmail・TryLinkifyBareUrl参照。読み込んだ時と同じ表示にするため）。
         /// </summary>
         /// <returns>リンクにした場合はtrue。</returns>
-        public bool LinkifyBareEmailBeforeCaret()
+        public bool LinkifyBareAddressBeforeCaret()
         {
             var caret = m_editor.CaretPosition;
             var para = caret.Paragraph;
@@ -1805,7 +1807,8 @@ namespace mde.editor
             {
                 return false;
             }
-            return TryLinkifyBareEmail(caret, CollectSegmentsBeforeCaret(caret, para), false);
+            var segments = CollectSegmentsBeforeCaret(caret, para);
+            return TryLinkifyBareEmail(caret, segments, false) || TryLinkifyBareUrl(caret, segments, false);
         }
 
         /// <summary>
@@ -1830,8 +1833,59 @@ namespace mde.editor
             {
                 return false;
             }
+            string email = match.Groups[1].Value;
+            return ReplaceBareAddressWithLinkRun(a_caret, a_segments, match, email,
+                new LinkInfo { Url = "mailto:" + email, IsBareEmailFlg = true }, email);
+        }
+
+        /// <summary>
+        /// キャレットの直前に、文中にそのまま書いた URL（http:// ・ https:// で始まるもの）があれば、リンク（LinkInfo.IsBareUrlFlg。
+        /// 保存時は書いたまま書き戻す）のRunに置き換える。読み込んだ時（MarkdownConverterのBARE_URL_PATTERN）と同じ表示に
+        /// するため、URL の後ろに空白・日本語の文字等（URL に使えない文字）を打った時（a_typedFlg）と、Enterキーを押す直前に呼ぶ。
+        /// URL の後ろの句読点（「.」「,」等）は、読み込んだ時と同じく URL に含めない。書式の無い通常の文字だけが対象。
+        /// </summary>
+        /// <param name="a_caret">キャレットの位置。</param>
+        /// <param name="a_segments">CollectSegmentsBeforeCaretで集めた区間。</param>
+        /// <param name="a_typedFlg">URL の後ろに、URL に使えない文字を1文字打った直後か。</param>
+        /// <returns>リンクにした場合はtrue。</returns>
+        private bool TryLinkifyBareUrl(TextPointer a_caret, List<(string text, TextPointer segStart, bool isEscaped, bool isPlain)> a_segments,
+            bool a_typedFlg)
+        {
+            string plainBefore = string.Concat(a_segments.Select(s => s.isPlain ? s.text : new string('\uE0FF', s.text.Length)));
+            if (plainBefore.IndexOf("://", StringComparison.Ordinal) < 0)
+            {
+                return false;
+            }
+            // URL の後ろの句読点等（URL に含めない文字）と、打った1文字（URL に使えない文字）
+            const string TRAILING_PUNCT = "(?:[?!.,:;_~'*]|\\))*";
+            string pattern = MarkdownConverter.BARE_URL_PREV_PATTERN + "(" + MarkdownConverter.BARE_URL_PATTERN + ")" +
+                (a_typedFlg ? "(" + TRAILING_PUNCT + "[^A-Za-z0-9\\-._~:/?#@!$&'+,;=%()*\uE0FF])$" : "(" + TRAILING_PUNCT + ")$");
+            Match match = Regex.Match(plainBefore, pattern, RegexOptions.IgnoreCase);
+            if (!match.Success)
+            {
+                return false;
+            }
+            string url = match.Groups[1].Value;
+            return ReplaceBareAddressWithLinkRun(a_caret, a_segments, match, BlockStyles.AddUrlBreakJoiners(url),
+                new LinkInfo { Url = url, IsBareUrlFlg = true }, url);
+        }
+
+        /// <summary>
+        /// TryLinkifyBareEmail・TryLinkifyBareUrl で見つけたメールアドレス・URL（a_match の1番のグループ。その後ろの2番のグループは
+        /// 後ろに打った文字等）を、リンクのRunに置き換え、キャレットをその後ろに置く。
+        /// </summary>
+        /// <param name="a_caret">キャレットの位置。</param>
+        /// <param name="a_segments">CollectSegmentsBeforeCaretで集めた区間。</param>
+        /// <param name="a_match">見つけた結果。</param>
+        /// <param name="a_linkText">リンクの Run の文字。</param>
+        /// <param name="a_linkInfo">リンクの情報。</param>
+        /// <param name="a_toolTip">リンクのツールチップ。</param>
+        /// <returns>置き換えた場合はtrue。</returns>
+        private bool ReplaceBareAddressWithLinkRun(TextPointer a_caret, List<(string text, TextPointer segStart, bool isEscaped, bool isPlain)> a_segments,
+            Match a_match, string a_linkText, LinkInfo a_linkInfo, string a_toolTip)
+        {
             TextPointer start = null;
-            int remaining = match.Groups[1].Index;
+            int remaining = a_match.Groups[1].Index;
             foreach (var seg in a_segments)
             {
                 if (remaining <= seg.text.Length)
@@ -1845,17 +1899,16 @@ namespace mde.editor
             {
                 return false;
             }
-            string email = match.Groups[1].Value;
-            string tail = match.Groups[2].Value;
+            string tail = a_match.Groups[2].Value;
             m_runAsProgrammaticChange(() =>
             {
                 new TextRange(start, a_caret).Text = "";
-                var newRun = new Run(email, start)
+                var newRun = new Run(a_linkText, start)
                 {
                     Foreground = m_linkBrush,
                     TextDecorations = BlockStyles.LinkTextDecorations,
-                    Tag = new LinkInfo { Url = "mailto:" + email, IsBareEmailFlg = true },
-                    ToolTip = email
+                    Tag = a_linkInfo,
+                    ToolTip = a_toolTip
                 };
                 // 後ろに打った文字は、リンクではない通常の文字として戻す（先頭のゼロ幅スペースは、
                 // 直後の入力へリンクの見た目が継承されるのを防ぐためのもの。保存時に自動除去）
@@ -1865,14 +1918,22 @@ namespace mde.editor
             return true;
         }
 
-        /// <summary>リンクを開く・URLをコピーする時のリンク先。文中にそのまま書かれたメールアドレスの
+        /// <summary>リンクを開く・URLをコピーする時のリンク先。文中にそのまま書かれたメールアドレス・URL の
         /// リンクは、書き直されていても今の文字から作る。</summary>
         /// <param name="a_run">リンクのRun。</param>
         /// <param name="a_linkInfo">そのRunのリンクの情報。</param>
         /// <returns>リンク先のURL。</returns>
         private static string LinkUrlOf(Run a_run, LinkInfo a_linkInfo)
         {
-            return a_linkInfo.IsBareEmailFlg ? "mailto:" + a_run.Text.Replace("\u200B", "").Trim() : a_linkInfo.Url;
+            if (a_linkInfo.IsBareEmailFlg)
+            {
+                return "mailto:" + a_run.Text.Replace("\u200B", "").Trim();
+            }
+            if (a_linkInfo.IsBareUrlFlg)
+            {
+                return BlockStyles.StripUrlBreakJoiners(a_run.Text.Replace("\u200B", "")).Trim();
+            }
+            return a_linkInfo.Url;
         }
 
         /// <summary>

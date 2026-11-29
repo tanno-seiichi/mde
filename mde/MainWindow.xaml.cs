@@ -3071,8 +3071,8 @@ namespace mde
                     a_args.Handled = true;
                     return;
                 }
-                // Enterの直前に書いたメールアドレスは、mailtoのリンクにする（InlineStyleEditor.TryLinkifyBareEmail）
-                m_inlineStyleEditor.LinkifyBareEmailBeforeCaret();
+                // Enterの直前に書いたメールアドレス・URL は、リンクにする（InlineStyleEditor.TryLinkifyBareEmail・TryLinkifyBareUrl）
+                m_inlineStyleEditor.LinkifyBareAddressBeforeCaret();
                 if (m_listEditor.IsInListItem(para, out ListItem li, out List parentList))
                 {
                     if (Keyboard.Modifiers.HasFlag(ModifierKeys.Shift))

@@ -58,23 +58,25 @@ namespace mde.common
         /// 名前なしのグループの後になるため、6以降の番号は変わらない）／7,8:**bold**／9,10:~~strike~~／
         /// 11,12:&lt;u&gt;underline&lt;/u&gt;／13,14:==highlight==／15,16,17:[text](url)（text,url)／
         /// 18,19:&lt;http(s)://url&gt;／20,21:&lt;email&gt;／22,23:&lt;a id="..."&gt;&lt;/a&gt;／
-        /// 24,25:文中にそのまま書かれたメールアドレス（BARE_EMAIL_PATTERN）
+        /// 24,25:文中にそのまま書かれたメールアドレス（BARE_EMAIL_PATTERN）／
+        /// 26,27:文中にそのまま書かれた URL（BARE_URL_PATTERN）
         /// </summary>
         /// <summary>m_inlineTokenRegex のどの書き方にも、必ず1つは含まれる文字（画像・リンク [ !、HTML の &lt;、コード `、
-        /// 太字・斜体 * _、取り消し線 ~、強調 =、メールアドレス @）。これを1つも含まない文字は、どの書き方にも当てはまらない
+        /// 太字・斜体 * _、取り消し線 ~、強調 =、メールアドレス @、URL の :）。これを1つも含まない文字は、どの書き方にも当てはまらない
         /// （AppendInlineMarkdownToParagraph で、正規表現で探すのを省くために使う）。m_inlineTokenRegex に書き方を
         /// 足す時は、ここも見直すこと。</summary>
-        private static readonly char[] m_inlineMarkupChars = { '[', '!', '<', '`', '*', '_', '~', '=', '@' };
+        private static readonly char[] m_inlineMarkupChars = { '[', '!', '<', '`', '*', '_', '~', '=', '@', ':' };
 
         /// <summary>画像・HTML の画像タグ・Markdown の画像・インラインコード（m_inlineTokenRegex の 1〜6 番のグループ）。</summary>
         private const string INLINE_TOKEN_HEAD_PATTERN =
             "(?<linkedImage>\\[(?<linkedImageImage>!\\[(?<linkedImageAlt>[^\\]]*)\\]\\((?<linkedImageSrc>(?:[^()]|\\([^()]*\\))+)\\)|(?<linkedImageTag><img\\s+[^>]*?/?>))\\]\\((?<linkedImageHref>(?:[^()]|\\([^()]*\\))+)\\))|" +
             "(<img\\s+[^>]*?/?>)|(!\\[([^\\]]*)\\]\\(((?:[^()]|\\([^()]*\\))+)\\))|((?<!`)(?<bt>`+)(?!`)([\\s\\S]+?)(?<!`)\\k<bt>(?!`))";
 
-        /// <summary>リンク・山括弧の URL とメールアドレス・アンカー・文中のメールアドレス（15〜25 番のグループ）。</summary>
+        /// <summary>リンク・山括弧の URL とメールアドレス・アンカー・文中のメールアドレス・文中の URL（15〜27 番のグループ）。</summary>
         private const string INLINE_TOKEN_TAIL_PATTERN =
             "((?<!!)\\[([^\\]]*)\\]\\(((?:[^()]|\\([^()]*\\))+)\\))|(<(https?://[^\\s<>]+)>)|(<([^\\s<>@]+@[^\\s<>@]+\\.[^\\s<>@]+)>)|(<a\\s+id=\"([^\"]+)\"\\s*>\\s*</a>)|(" +
-            BARE_EMAIL_PREV_PATTERN + "(" + BARE_EMAIL_PATTERN + ")" + BARE_EMAIL_NEXT_PATTERN + ")";
+            BARE_EMAIL_PREV_PATTERN + "(" + BARE_EMAIL_PATTERN + ")" + BARE_EMAIL_NEXT_PATTERN + ")|(" +
+            BARE_URL_PREV_PATTERN + "(" + BARE_URL_PATTERN + "))";
 
         /// <summary>
         /// 文中の書式の読み込み（ParseInlineSpecs）で使う、太字・斜体・取り消し線・下線・ハイライト以外の書き方
@@ -115,6 +117,31 @@ namespace mde.common
 
         /// <summary>BARE_EMAIL_PATTERNの直後の条件：ドメインの途中で終わらない。</summary>
         public const string BARE_EMAIL_NEXT_PATTERN = "(?![A-Za-z0-9-]|\\.[A-Za-z0-9])";
+
+        /// <summary>URL の途中に使える文字（RFC 3986 の文字のうち、Markdown の記号と紛らわしい「*」「[」「]」と、括弧を除いたもの）。
+        /// 括弧は、対になっているもの（「https://ja.wikipedia.org/wiki/A_(B)」等）だけを URL に含める（BARE_URL_PATTERN）。</summary>
+        private const string BARE_URL_CHAR_CLASS = "[A-Za-z0-9\\-._~:/?#@!$&'+,;=%]";
+
+        /// <summary>URL の最後に使える文字。文の句読点（「.」「,」「:」「;」「!」「?」）・引用符・「_」「~」で終わる時は、
+        /// それらを URL に含めない（「https://example.com.」の「.」等。GitHub と同じ）。</summary>
+        private const string BARE_URL_END_CHAR_CLASS = "[A-Za-z0-9\\-/#=&%+$@]";
+
+        /// <summary>URL の中の、対になった括弧（中身は BARE_URL_CHAR_CLASS の文字）。</summary>
+        private const string BARE_URL_PAREN_PATTERN = "\\(" + BARE_URL_CHAR_CLASS + "*\\)";
+
+        /// <summary>
+        /// 文中にそのまま（山括弧なしで）書かれた URL（http:// ・ https:// で始まるもの）。表示だけリンクにする（GitHub と同じ。
+        /// 保存時は書いたまま書き戻す。LinkInfo.IsBareUrlFlg参照）。空白・日本語の文字・「&lt;」「&gt;」「"」等の、URL に
+        /// 使えない文字の手前までを URL とする（「https://example.com を参照」・「https://example.comを参照」のどちらも、
+        /// 「https://example.com」までがリンクになる）。
+        /// </summary>
+        public const string BARE_URL_PATTERN =
+            "https?://[A-Za-z0-9](?:(?:" + BARE_URL_CHAR_CLASS + "|" + BARE_URL_PAREN_PATTERN + ")*(?:" + BARE_URL_END_CHAR_CLASS + "|" +
+            BARE_URL_PAREN_PATTERN + "))?";
+
+        /// <summary>BARE_URL_PATTERNの直前の条件：英数字・URL の一部になる文字・HTML の属性の値（「="https://…"」）の
+        /// 直後からは始めない。</summary>
+        public const string BARE_URL_PREV_PATTERN = "(?<![A-Za-z0-9._%+\\-/@:=\"])";
 
         /// <summary>表のセルの行内改行を表す&lt;br&gt;（大文字小文字・&lt;br /&gt;のような
         /// スペースや自己終了スラッシュの有無を問わない）を検出する正規表現。TableToMarkdownで
@@ -1400,16 +1427,16 @@ namespace mde.common
             a_sb.Append(pendingSpace);
         }
 
-        /// <summary>リンクの Run を Markdown にする（[文字](URL)・&lt;URL&gt;・&lt;メールアドレス&gt;・書いたままのメールアドレス）。</summary>
+        /// <summary>リンクの Run を Markdown にする（[文字](URL)・&lt;URL&gt;・&lt;メールアドレス&gt;・書いたままのメールアドレス・URL）。</summary>
         /// <param name="a_run">リンクの Run。</param>
         /// <param name="a_linkInfo">リンクの情報。</param>
         /// <returns>Markdown の文字。</returns>
         private static string LinkRunToMarkdown(Run a_run, LinkInfo a_linkInfo)
         {
             string content = BlockStyles.StripUrlBreakJoiners(a_run.Text.Replace("\u200B", ""));
-            if (a_linkInfo.IsBareEmailFlg)
+            if (a_linkInfo.IsBareEmailFlg || a_linkInfo.IsBareUrlFlg)
             {
-                // 文中にそのまま書かれていたメールアドレス：書かれたままの文字を書き出す
+                // 文中にそのまま書かれていたメールアドレス・URL：書かれたままの文字を書き出す
                 return content;
             }
             if (a_linkInfo.IsEmailAutoLinkFlg)
@@ -3524,6 +3551,19 @@ namespace mde.common
                     Flags = stackable,
                     Link = new LinkInfo { Url = "mailto:" + email, IsBareEmailFlg = true, Styles = InlineStyles.ToTag(stackable) },
                     ToolTip = "mailto:" + email
+                });
+            }
+            else if (m.Groups[26].Success)
+            {
+                // 文中にそのまま書かれた URL（表示だけリンクにする）
+                string url = RestorePlaceholders(m.Groups[27].Value);
+                a_out.Add(new InlineSpec
+                {
+                    Kind = InlineSpecKind.Link,
+                    Text = url,
+                    Flags = stackable,
+                    Link = new LinkInfo { Url = url, IsBareUrlFlg = true, Styles = InlineStyles.ToTag(stackable) },
+                    ToolTip = url
                 });
             }
         }
