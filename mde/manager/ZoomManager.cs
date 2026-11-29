@@ -76,6 +76,10 @@ namespace mde.manager
         /// ウィンドウの中央に倍率を少しの間表示する）。null なら知らせない。</summary>
         public Action<double> ZoomLevelShown { get; set; }
 
+        /// <summary>新しい倍率を適用した後に呼ばれる（MainWindow が、倍率に合わせて線の描き方を設定し直す。
+        /// MainWindow.ApplyEditorEdgeMode）。</summary>
+        public Action ZoomApplied { get; set; }
+
         /// <summary>利用者の操作（拡大・縮小・100%に戻す・Ctrl+ホイール）で倍率を変え（ZoomChangeWrapper 経由）、
         /// 今の倍率を知らせる（ZoomLevelShown）。倍率が変わらない時（もう一番大きい・小さい時等）は、知らせるだけ。</summary>
         /// <param name="a_value">新しいズーム倍率（1.0が100%）。</param>
@@ -144,6 +148,7 @@ namespace mde.manager
             m_editor.LayoutTransform = new ScaleTransform(m_zoomLevel, m_zoomLevel);
             m_sourceEditor.FontSize = BlockStyles.BodyFontSize * m_zoomLevel;
             m_zoomLabelBtn.Content = Math.Round(m_zoomLevel * 100) + "%";
+            ZoomApplied?.Invoke();
         }
     }
 }

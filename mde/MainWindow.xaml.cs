@@ -288,6 +288,8 @@ namespace mde
             m_zoomManager = new ZoomManager(m_editor, m_sourceEditor, m_zoomLabelBtn, m_savedSettings.ZoomLevel);
             m_zoomManager.ZoomChangeWrapper = ChangeZoomKeepingTopLine;
             m_zoomManager.ZoomLevelShown = ShowZoomToast;
+            // 表示倍率を変えた時は、線の描き方も設定し直す（ApplyEditorEdgeMode 参照）
+            m_zoomManager.ZoomApplied = ApplyEditorEdgeMode;
             m_linkHoverUnderline = new LinkHoverUnderline(m_editor);
             // 文書の上の余白（EditorTopPadding）は、RichTextBox の Padding ではなく FlowDocument の PagePadding に付ける。
             // Padding の部分はスクロールしない枠の内側の余白になり、スクロールした時に文字がその余白の下端で切れて、編集
@@ -5635,14 +5637,39 @@ namespace mde
         /// 描く（文字の描き方は変わらない）。以前は GitHubスタイルの見出しの下線に 1px 未満の太さを使っていて、くっきり描くと
         /// 消えることがあったため VSCodeスタイルの時だけにしていたが、1px にしたため、どちらのスタイルでもくっきり描く。くっきり描く設定は、その要素の中のすべてに効き、中の一部だけ元に戻すことはできないため、
         /// エディタ全体（スクロールバーを含む）ではなく、文書を表示する部分（スクロール領域の ScrollContentPresenter。
-        /// スクロールバーはその外にある）だけに付ける（スクロールバーの矢印・つまみの角が、ギザギザにならないように）。</summary>
+        /// スクロールバーはその外にある）だけに付ける（スクロールバーの矢印・つまみの角が、ギザギザにならないように）。
+        /// ただし、表示倍率を 100% より小さくした時（Windows の拡大率を掛けても、1 DIP が画面の1ピクセルより細くなる時）は、
+        /// くっきり描かない（なめらかに描く）。1ピクセルより細い線は、くっきり描くと、行の位置によって1ピクセルも塗られずに
+        /// 消えてしまう（表の罫線・リンクの下線等が、ところどころ消えていた）。表示倍率を変えた時（ZoomManager.ZoomApplied）・
+        /// Windows の拡大率が変わった時（OnDpiChanged）にも呼ぶ。</summary>
         private void ApplyEditorEdgeMode()
         {
             var presenter = FindVisualChild<ScrollContentPresenter>(m_editor);
-            if (null != presenter)
+            if (null == presenter)
+            {
+                return;
+            }
+            double pixelsPerDip = VisualTreeHelper.GetDpi(m_editor).PixelsPerDip;
+            double zoomLevel = null == m_zoomManager ? 1 : m_zoomManager.ZoomLevel;
+            // 1 DIP の線が、画面の1ピクセル以上の太さになるか（誤差を見込んで、わずかに小さい値と比べる）
+            if (0.999 <= pixelsPerDip * zoomLevel)
             {
                 RenderOptions.SetEdgeMode(presenter, EdgeMode.Aliased);
             }
+            else
+            {
+                presenter.ClearValue(RenderOptions.EdgeModeProperty);
+            }
+        }
+
+        /// <summary>Windows の拡大率（このウィンドウのある画面の拡大率）が変わった時：線の描き方を設定し直す
+        /// （ApplyEditorEdgeMode 参照）。</summary>
+        /// <param name="a_oldDpi">変わる前の拡大率。</param>
+        /// <param name="a_newDpi">変わった後の拡大率。</param>
+        protected override void OnDpiChanged(DpiScale a_oldDpi, DpiScale a_newDpi)
+        {
+            base.OnDpiChanged(a_oldDpi, a_newDpi);
+            ApplyEditorEdgeMode();
         }
 
         /// <summary>
