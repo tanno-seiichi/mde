@@ -205,7 +205,43 @@ namespace mde.common
         public static FontWeight BoldFontWeight => VsCodeStyleFlg ? FontWeights.SemiBold : FontWeights.Bold;
 
         /// <summary>リンクの文字の線（GitHubスタイルは下線、VSCodeスタイルは下線なし）。</summary>
-        public static TextDecorationCollection LinkTextDecorations => VsCodeStyleFlg ? m_noTextDecorations : TextDecorations.Underline;
+        public static TextDecorationCollection LinkTextDecorations => VsCodeStyleFlg ? m_noTextDecorations : UnderlineDecorations;
+
+        /// <summary>
+        /// 下線・取り消し線（リンクの下線、&lt;u&gt;下線&lt;/u&gt;・~~取り消し線~~ の線）。WPF 標準の TextDecorations.Underline・
+        /// Strikethrough は、フォントが決める太さ（メイリオの 16px では 1px 未満）で線を引く。編集ペインの文書は、罫線をくっきり
+        /// 描くために、なめらかに描く処理を止めている（MainWindow.ApplyEditorEdgeMode）ため、1px 未満の線は、行の位置が画面の
+        /// ピクセルの境目にかかると1ピクセルも塗られずに消えてしまう（文書の中の位置によって、リンクの下線が出たり消えたりして
+        /// いた）。線の太さを 1 DIP（PenThicknessUnit を Pixel にし、Pen は指定しない。Pen を指定しない時の太さは 1 で、
+        /// 色は文字の色）にして、どの位置でも少なくとも1ピクセルは塗られるようにする。線の位置はフォントが決める位置のまま。
+        /// </summary>
+        public static readonly TextDecoration UnderlineDecoration = CreateDecoration(TextDecorationLocation.Underline);
+
+        /// <summary>取り消し線（UnderlineDecoration の説明を参照）。</summary>
+        public static readonly TextDecoration StrikethroughDecoration = CreateDecoration(TextDecorationLocation.Strikethrough);
+
+        /// <summary>下線だけの TextDecorationCollection（UnderlineDecoration の説明を参照）。</summary>
+        public static readonly TextDecorationCollection UnderlineDecorations = CreateDecorations(UnderlineDecoration);
+
+        /// <summary>太さが 1 DIP の線を作る（UnderlineDecoration の説明を参照）。</summary>
+        /// <param name="a_location">線の位置（下線・取り消し線）。</param>
+        /// <returns>固定した（Freeze した）TextDecoration。</returns>
+        private static TextDecoration CreateDecoration(TextDecorationLocation a_location)
+        {
+            var decoration = new TextDecoration { Location = a_location, PenThicknessUnit = TextDecorationUnit.Pixel };
+            decoration.Freeze();
+            return decoration;
+        }
+
+        /// <summary>線1本だけの TextDecorationCollection を作る。</summary>
+        /// <param name="a_decoration">線。</param>
+        /// <returns>固定した（Freeze した）TextDecorationCollection。</returns>
+        private static TextDecorationCollection CreateDecorations(TextDecoration a_decoration)
+        {
+            var collection = new TextDecorationCollection { a_decoration };
+            collection.Freeze();
+            return collection;
+        }
 
         /// <summary>表の見出しの行の背景（VSCodeスタイルは背景なし＝null）。</summary>
         public static Brush TableHeaderBackground => VsCodeStyleFlg ? null : m_tableHeaderBackground;

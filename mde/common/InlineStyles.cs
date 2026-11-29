@@ -266,13 +266,14 @@ namespace mde.common
             {
                 collection.Add(BlockStyles.LinkTextDecorations);
             }
+            // 線は 1 DIP の太さで引く（WPF 標準の線は、位置によって消えることがあるため。BlockStyles.UnderlineDecoration 参照）
             if (a_strikeFlg)
             {
-                collection.Add(TextDecorations.Strikethrough);
+                collection.Add(BlockStyles.StrikethroughDecoration);
             }
             if (a_underFlg && !(a_linkFlg && 0 < collection.Count && !a_strikeFlg))
             {
-                collection.Add(TextDecorations.Underline);
+                collection.Add(BlockStyles.UnderlineDecoration);
             }
             collection.Freeze();
             if (!a_linkFlg)
