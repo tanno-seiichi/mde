@@ -70,9 +70,9 @@ namespace mde.common
         public const double READABLE_DOCUMENT_WIDTH_PX = 884;
 
         private static readonly Brush m_cellBorder = new SolidColorBrush(Color.FromRgb(0xB4, 0xB4, 0xB4));
-        // コードブロック・インラインコードの背景色と、コードブロックの枠線の色（mdew と同じ）。
-        private static readonly Brush m_codeBlockBackground = new SolidColorBrush(Color.FromRgb(0xF3, 0xF4, 0xF4));
-        private static readonly Brush m_codeBlockBorder = new SolidColorBrush(Color.FromRgb(0xE7, 0xEA, 0xED));
+        // GitHubスタイルのコードブロックの背景色・枠線の色は、表の見出しの行の背景色（m_tableHeaderBackground）・表の罫線の色
+        // （TableCellBorderBrush）と同じにする（CodeBlockBackgroundBrush・ApplyCodeBlockStyle）。枠線の太さも表の罫線と同じ
+        // （HairlineThickness）。
         // インラインコードの背景色。mdew は枠線で囲んで区別するが、WPF の Run には枠線を付けられないため、
         // 本文と見分けやすいよう、mde の元の色（暖色系のベージュ）のままにする。
         private static readonly Brush m_inlineCodeBackground = new SolidColorBrush(Color.FromRgb(0xEC, 0xE8, 0xDC));
@@ -389,8 +389,9 @@ namespace mde.common
         /// 1行あたり約 4px 狭くなるため。</summary>
         public static double TableCellLineHeight => VsCodeStyleFlg ? 22.4 : 25;
 
-        /// <summary>コードブロックの背景色（他クラスからも参照できるよう公開）。</summary>
-        public static Brush CodeBlockBackgroundBrush => VsCodeStyleFlg ? m_vsCodeCodeBlockBackground : m_codeBlockBackground;
+        /// <summary>コードブロックの背景色（他クラスからも参照できるよう公開）。
+        /// GitHubスタイルは、表の見出しの行の背景色と同じ。</summary>
+        public static Brush CodeBlockBackgroundBrush => VsCodeStyleFlg ? m_vsCodeCodeBlockBackground : m_tableHeaderBackground;
 
         /// <summary>インラインコードの背景色（他クラスからも参照できるよう公開）。</summary>
         public static Brush InlineCodeBackgroundBrush => VsCodeStyleFlg ? m_vsCodeInlineCodeBackground : m_inlineCodeBackground;
@@ -537,7 +538,7 @@ namespace mde.common
             a_p.FontSize = CODE_BLOCK_FONT_SIZE;
             a_p.FontWeight = FontWeights.Normal;
             a_p.Background = CodeBlockBackgroundBrush;
-            a_p.BorderBrush = m_codeBlockBorder;
+            a_p.BorderBrush = TableCellBorderBrush;
             if (VsCodeStyleFlg)
             {
                 // VSCodeスタイル：枠線なし、内側の余白 16、行の高さは文字の約 1.357 倍、下の余白 0.9em。
@@ -581,7 +582,7 @@ namespace mde.common
             a_p.FontSize = CODE_BLOCK_FONT_SIZE;
             a_p.FontWeight = FontWeights.Normal;
             a_p.Background = CodeBlockBackgroundBrush;
-            a_p.BorderBrush = m_codeBlockBorder;
+            a_p.BorderBrush = TableCellBorderBrush;
             if (VsCodeStyleFlg)
             {
                 // VSCodeスタイル（ApplyCodeBlockStyle と同じ値）。
@@ -1096,6 +1097,67 @@ namespace mde.common
                 }
             }
 
+            return () =>
+            {
+                for (int i = restores.Count - 1; i >= 0; i--)
+                {
+                    restores[i]();
+                }
+            };
+        }
+
+        /// <summary>
+        /// PDF出力の間だけ、コードブロックの枠線の色を、表の罫線と同じ <see cref="m_printTableBorder"/> にする（画面でも、表の罫線と
+        /// 同じ色・太さにしているため。太さは、書き出す間は細い線の太さが 1 になる（MainWindow.SetDocumentHairlineThickness）ため、
+        /// 表の罫線と同じ PRINT_TABLE_BORDER_THICKNESS になる）。箇条書き・引用・表のセルの中のコードブロックも対象にする。
+        /// 書き出し後は、戻り値の処理を呼んで元の色に戻すこと。
+        /// </summary>
+        /// <param name="a_document">対象の文書。</param>
+        /// <returns>元の色に戻す処理。</returns>
+        public static Action ApplyPrintCodeBlockBorders(FlowDocument a_document)
+        {
+            var restores = new List<Action>();
+            void blocks(IEnumerable<Block> a_blocks)
+            {
+                foreach (Block block in a_blocks)
+                {
+                    switch (block)
+                    {
+                        case Paragraph paragraph:
+                            if (paragraph.Tag is CodeBlockInfo || paragraph.Tag is CodeBlockContinuationInfo)
+                            {
+                                restores.Add(SaveLocalValue(paragraph, Block.BorderBrushProperty));
+                                paragraph.BorderBrush = m_printTableBorder;
+                            }
+                            break;
+                        case List list:
+                            foreach (ListItem item in list.ListItems)
+                            {
+                                blocks(item.Blocks);
+                            }
+                            break;
+                        case Section section:
+                            blocks(section.Blocks);
+                            break;
+                        case Table table:
+                            foreach (TableRowGroup group in table.RowGroups)
+                            {
+                                foreach (TableRow row in group.Rows)
+                                {
+                                    foreach (TableCell cell in row.Cells)
+                                    {
+                                        blocks(cell.Blocks);
+                                    }
+                                }
+                            }
+                            break;
+                    }
+                }
+            }
+            if (null != a_document)
+            {
+                blocks(a_document.Blocks);
+            }
             return () =>
             {
                 for (int i = restores.Count - 1; i >= 0; i--)

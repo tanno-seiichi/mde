@@ -4270,6 +4270,8 @@ namespace mde
             {
                 tableBorderRestores.Add(BlockStyles.ApplyPrintTableBorders(table));
             }
+            // コードブロックの枠線も、表の罫線と同じ色にそろえる（画面でも表の罫線と同じ色のため）
+            tableBorderRestores.Add(BlockStyles.ApplyPrintCodeBlockBorders(m_editor.Document));
 
             // FlowDocumentは、既定では印刷可能幅に応じて自動的に段組み（複数列）にしてしまう
             // ことがある。ColumnWidthを「余白を差し引いた実際の本文の幅」に合わせておくことで、
