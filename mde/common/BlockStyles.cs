@@ -2109,13 +2109,33 @@ namespace mde.common
                 // Star比率へフォールバックする場合は、複数列が幅を奪い合うため頭打ちした幅を使う
                 // （ApplyAutoCalculatedColumnWidthsのStarフォールバックと同じ考え方）。
                 var cappedNaturalWidths = MeasureNaturalColumnWidthsPx(a_table);
+                var starValues = new double[colCount];
                 for (int c = 0; c < colCount; c++)
                 {
                     int? dashCount = c < a_dashCounts.Count ? a_dashCounts[c] : null;
-                    int starValue = dashCount.HasValue
+                    starValues[c] = dashCount.HasValue
                         ? ClampDashCount(dashCount.Value)
                         : PixelWidthToDashCount(c < cappedNaturalWidths.Length ? cappedNaturalWidths[c] : DEFAULT_NATURAL_COLUMN_WIDTH_PX);
-                    a_table.Columns[c].Width = new GridLength(starValue, GridUnitType.Star);
+                }
+                // Star比率で、最小の幅（1文字分）より狭くなる列がある時は、固定幅（Pixel）にする。WPF は Star の列を内容の
+                // 最小の幅より狭くできない時、列を内容に合わせた広い幅にしてしまい、表が表示できる幅から大きくはみ出して、
+                // 右側の列と表の右端の罫線が見えなくなるため（ComputeAutoColumnWidthsPx の説明を参照）
+                double[] fittedWidths = null;
+                if (a_availableWidthPx.HasValue && 0 < colCount && 0 < starValues.Sum())
+                {
+                    double targetWidthPx = a_availableWidthPx.Value - TABLE_RIGHT_EDGE_SAFETY_MARGIN_PX;
+                    double starSum = starValues.Sum();
+                    double minColumnWidth = TABLE_AUTO_COLUMN_MIN_WIDTH_PX;
+                    if (starValues.Any(s => targetWidthPx * s / starSum < minColumnWidth))
+                    {
+                        fittedWidths = FitColumnWidthsPx(starValues, Enumerable.Repeat(minColumnWidth, colCount).ToArray(), targetWidthPx);
+                    }
+                }
+                for (int c = 0; c < colCount; c++)
+                {
+                    a_table.Columns[c].Width = null != fittedWidths
+                        ? new GridLength(fittedWidths[c], GridUnitType.Pixel)
+                        : new GridLength(starValues[c], GridUnitType.Star);
                 }
                 TableChunks.SyncColumns(a_table);
                 ConstrainCellImagesToColumnWidths(a_table, a_availableWidthPx);
@@ -2198,9 +2218,12 @@ namespace mde.common
         ///    （Chromium の表の自動レイアウトの計算。内容の多い列ほど広くなるが、短い列も読める幅を
         ///    保つ）。以前の計算（長い列を300pxで頭打ちにした幅の比）では、説明文の長い列が他の列と
         ///    同じ扱いになり、ブラウザと見た目が大きく違っていた。
+        ///  - 最小の幅の合計でも収まらない時（列が多い表を狭い幅で表示する時）：最小の幅の比のまま、表示できる幅に
+        ///    縮める（FitColumnWidthsPx。セルの余白に文字が少しかかるが、表全体が表示される）。以前は Star 比率に
+        ///    していたが、WPF は Star の列を内容の最小の幅より狭くできない時、列を内容に合わせた広い幅にしてしまい、
+        ///    表が表示できる幅から大きくはみ出して、右側の列と表の右端の罫線が見えなくなっていた。
         /// 表の右端の罫線が見切れないよう、表示できる幅から TABLE_RIGHT_EDGE_SAFETY_MARGIN_PX を
-        /// 残す。表示できる幅が分からない時、および最小の幅の合計でも収まらない時はnullを返す
-        /// （呼び出し側がStar比率にする）。
+        /// 残す。表示できる幅が分からない時はnullを返す（呼び出し側がStar比率にする）。
         /// </summary>
         /// <param name="a_table">対象の表。</param>
         /// <param name="a_availableWidthPx">表を表示できる実際の幅（px）。分からない時はnull。</param>
@@ -2259,7 +2282,13 @@ namespace mde.common
                 }
                 double sumMin = minWidths.Sum();
                 double sumMax = maxWidths.Sum();
-                if (sumMin >= targetWidthPx || sumMax - sumMin <= 0.01)
+                if (sumMin >= targetWidthPx)
+                {
+                    // 最小の幅でも収まらない：最小の幅の比のまま縮める（Star 比率にすると、WPF が表をはみ出させるため。
+                    // 上のコメント参照）
+                    return FitColumnWidthsPx(minWidths, minWidths, targetWidthPx);
+                }
+                if (sumMax - sumMin <= 0.01)
                 {
                     return null;
                 }
@@ -2270,6 +2299,69 @@ namespace mde.common
                     widths[c] = minWidths[c] + (maxWidths[c] - minWidths[c]) * ratio;
                 }
                 return widths;
+            }
+        }
+
+        /// <summary>
+        /// 列の幅を、a_targetWidthPx に収まるように決める（固定幅（Pixel）にする時。Star 比率では、WPF が表をはみ出させる
+        /// 時に使う。ComputeAutoColumnWidthsPx の説明を参照）。
+        /// ・各列に a_weights の比で幅を配る。最小の幅（a_minWidths）より狭くなる列は最小の幅にし、残りの幅を他の列に
+        /// 　同じ比で配り直す。
+        /// ・最小の幅の合計でも収まらない時は、最小の幅の比のまま縮める（セルの余白に文字が少しかかるが、表全体が表示される）。
+        /// </summary>
+        /// <param name="a_weights">各列の幅の比（Star の値等）。</param>
+        /// <param name="a_minWidths">各列の最小の幅（px）。</param>
+        /// <param name="a_targetWidthPx">表の幅（px）。</param>
+        /// <returns>各列の幅（px）。</returns>
+        private static double[] FitColumnWidthsPx(double[] a_weights, double[] a_minWidths, double a_targetWidthPx)
+        {
+            int count = a_weights.Length;
+            var widths = new double[count];
+            double target = Math.Max(1, a_targetWidthPx);
+            double minSum = a_minWidths.Sum();
+            if (minSum >= target)
+            {
+                for (int c = 0; c < count; c++)
+                {
+                    widths[c] = 0 < minSum ? a_minWidths[c] * target / minSum : target / count;
+                }
+                return widths;
+            }
+            var fixedFlgs = new bool[count];
+            while (true)
+            {
+                double rest = target;
+                double weightSum = 0;
+                for (int c = 0; c < count; c++)
+                {
+                    if (fixedFlgs[c])
+                    {
+                        rest -= a_minWidths[c];
+                    }
+                    else
+                    {
+                        weightSum += Math.Max(0, a_weights[c]);
+                    }
+                }
+                bool changedFlg = false;
+                for (int c = 0; c < count; c++)
+                {
+                    if (fixedFlgs[c])
+                    {
+                        widths[c] = a_minWidths[c];
+                        continue;
+                    }
+                    widths[c] = 0 < weightSum ? rest * Math.Max(0, a_weights[c]) / weightSum : a_minWidths[c];
+                    if (widths[c] < a_minWidths[c])
+                    {
+                        fixedFlgs[c] = true;
+                        changedFlg = true;
+                    }
+                }
+                if (!changedFlg)
+                {
+                    return widths;
+                }
             }
         }
 
