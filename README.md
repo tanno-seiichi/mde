@@ -175,6 +175,9 @@ source mode.
 - **Tab**: indent (make a nested list)
 - **Shift+Tab**: remove the indent
 - **Enter twice** in an empty item: leave the list
+  - Enter in an empty nested item moves it up one level (press it again to move up another level)
+  - Enter in an empty item in the middle of a list splits the list there, with an empty paragraph between the two
+    parts. Type `# ` there to put a heading in the middle of the list
 
 Even when a list is nested several levels deep, the bullet is "•" at every level by default. If you switch to
 "View" → "Bullet Symbols" → "WPF Default", the first level uses "•", the second level "○", and the third level

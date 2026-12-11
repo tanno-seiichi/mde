@@ -487,6 +487,14 @@ namespace mde.editor
             // キー入力処理から切り離したタイミングで書き換える（ImeCaretMoveHelper.ScheduleCaretMove）。
             bool nestedFlg = a_parentList.Parent is ListItem;
 
+            // 入れ子の空の項目で Enter：1段上に戻す（Shift+Tab と同じ。mdew と同じ）。続けて Enter を押すと、さらに1段上に
+            // 戻り、1段目ではリストを抜ける（リストの途中なら、そこでリストを2つに分ける。CreateOrExitListItem）
+            if (nestedFlg && IsEmptyItemForEnter(a_li))
+            {
+                OutdentListItem(a_li, a_parentList);
+                return;
+            }
+
             m_originalTextTracker.InvalidateForBlock(a_parentList);
 
             if (nestedFlg)
@@ -592,6 +600,16 @@ namespace mde.editor
             return (a_para.Inlines.FirstInline is InlineUIContainer iuc) ? iuc.ElementEnd : a_para.ContentStart;
         }
 
+        /// <summary>Enter で1段上に戻す・リストを分ける対象の、空の項目か（項目自身の文字が無く、入れ子のリスト・項目の中の
+        /// 表も持たない。チェックボックスだけの項目も空とみなす）。項目の中の表の右下の外での Enter
+        /// （MainWindow.TryHandleEnterAfterNestedTable）は、表を持つので対象外（次の項目を作る）。</summary>
+        /// <param name="a_li">項目。</param>
+        /// <returns>空の項目なら true。</returns>
+        private bool IsEmptyItemForEnter(ListItem a_li)
+        {
+            return a_li.Blocks.All(block => block is Paragraph) && 0 == GetOwnListItemText(a_li).Length;
+        }
+
         /// <summary>Enterによるリスト構造の変更を、RichTextBoxのUndoで1操作としてまとめる。</summary>
         private Paragraph CreateOrExitListItemInUndoUnit(ListItem a_li, List a_parentList)
         {
@@ -640,6 +658,14 @@ namespace mde.editor
             bool hasNestedListFlg = a_li.Blocks.Count > 0 && a_li.Blocks.LastBlock is List;
             bool isEmptyFlg = !hasNestedListFlg && 0 == GetOwnListItemText(a_li).Length;
             DebugLogger.Log($"CreateOrExitListItem: 実行 isEmptyFlg={isEmptyFlg} hasNestedListFlg={hasNestedListFlg}");
+
+            if (!(a_parentList.Parent is ListItem) && !ReferenceEquals(a_parentList.ListItems.LastListItem, a_li) &&
+                IsEmptyItemForEnter(a_li))
+            {
+                // 1段目のリストの途中の空の項目で Enter：そこでリストを2つに分け、間に空の段落を作る（後ろの項目は、新しい
+                // リストへ移す）。その段落で「# 」と打てば、リストの途中に見出しを入れられる（mdew と同じ）
+                return SplitListAtEmptyItem(a_li, a_parentList);
+            }
 
             if (isEmptyFlg)
             {
@@ -733,6 +759,52 @@ namespace mde.editor
                 a_parentList.ListItems.InsertAfter(a_li, newLi);
                 return newPara;
             }
+        }
+
+        /// <summary>
+        /// 1段目のリストの途中の空の項目で Enter を押した時（CreateOrExitListItem）：空の項目を消して、そこでリストを2つに分け、
+        /// 間に空の段落を作る。後ろの項目（その入れ子のリストも）は、同じ種類（箇条書き・番号付き、記号）の新しいリストへ移す。
+        /// 段落を空のまま保存すると、次に開いた時は1つのリストに戻る（Markdown では、空行だけではリストが分かれないため）。
+        /// </summary>
+        /// <param name="a_li">空の項目。</param>
+        /// <param name="a_parentList">空の項目を含む、1段目のリスト。</param>
+        /// <returns>キャレットを移す先の、間に作った段落。</returns>
+        private Paragraph SplitListAtEmptyItem(ListItem a_li, List a_parentList)
+        {
+            var movedItems = new List<ListItem>();
+            bool afterFlg = false;
+            foreach (ListItem item in a_parentList.ListItems)
+            {
+                if (afterFlg)
+                {
+                    movedItems.Add(item);
+                }
+                else if (ReferenceEquals(item, a_li))
+                {
+                    afterFlg = true;
+                }
+            }
+
+            var newPara = new Paragraph();
+            var restList = new List { MarkerStyle = a_parentList.MarkerStyle, Tag = a_parentList.Tag };
+            a_parentList.SiblingBlocks.InsertAfter(a_parentList, newPara);
+            newPara.SiblingBlocks.InsertAfter(newPara, restList);
+
+            a_parentList.ListItems.Remove(a_li);
+            foreach (ListItem item in movedItems)
+            {
+                a_parentList.ListItems.Remove(item);
+                restList.ListItems.Add(item);
+            }
+            // 新しいリストの最初の項目の前の空の行（BlockStyles.ApplyListItemGap）は、リストの先頭では意味が無いので消す
+            movedItems[0].ClearValue(ListItem.MarginProperty);
+
+            if (0 == a_parentList.ListItems.Count)
+            {
+                // 空の項目がリストの最初の項目だった（前に項目が残らない）
+                a_parentList.SiblingBlocks.Remove(a_parentList);
+            }
+            return newPara;
         }
 
         /// <summary>キャレットが段落の先頭（最初の本文文字より前）にあるかを判定する。</summary>
