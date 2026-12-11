@@ -21,6 +21,10 @@ using System.Windows;
 // その型の ComVisible 属性を true に設定してください。
 [assembly: ComVisible( false )]
 
+// Windows 専用のアプリであることを示す（mde.csproj の GenerateAssemblyInfo を False にしていて、ビルド時に自動では
+// 付かないため）。付けないと、Windows 専用の機能（Type.GetTypeFromCLSID 等）を使った所で警告 CA1416 が出る
+[assembly: System.Runtime.Versioning.SupportedOSPlatform( "windows" )]
+
 //ローカライズ可能なアプリケーションのビルドを開始するには、
 //.csproj ファイルの <UICulture>CultureYouAreCodingWith</UICulture> を
 //<PropertyGroup> 内部で設定します。たとえば、
