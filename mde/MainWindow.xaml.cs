@@ -905,6 +905,8 @@ namespace mde
         {
             base.OnClosed(a_args);
             Loc.LanguageChanged -= OnLanguageChanged;
+            m_busyIndicator?.Dispose();
+            m_busyIndicator = null;
             try
             {
                 string dir = Path.Combine(Path.GetTempPath(), "mde", m_instanceTempId);
@@ -5134,6 +5136,12 @@ namespace mde
             {
                 m_windowSizeMovingFlg = true;
                 m_deferResizeFlg = IsLargeDocumentForResize();
+                if (m_deferResizeFlg)
+                {
+                    // 中身を合わせ直す時に、すぐに回る輪を表示できるよう、前もって用意しておく（ShowBusyIndicator）
+                    m_busyIndicator ??= new BusyIndicator();
+                    m_busyIndicator.Prepare();
+                }
             }
             else if (WM_SIZING == a_msg && m_windowSizeMovingFlg && m_deferResizeFlg)
             {
@@ -5158,6 +5166,11 @@ namespace mde
             {
                 m_windowSizeMovingFlg = false;
                 m_resizeCatchUpTimer?.Stop();
+                if (null == m_frozenEditorArea && m_deferResizeFlg)
+                {
+                    // 大きさを止めていない（合わせ直すものが無い）時も、前もって表示しておいた回る輪のウィンドウを隠す
+                    m_busyIndicator?.Hide(false);
+                }
                 UnfreezeEditorAreaSize();
             }
             return IntPtr.Zero;
@@ -5270,10 +5283,43 @@ namespace mde
                 return;
             }
             m_frozenEditorArea = null;
+            // 中身を合わせ終える（文書を組み直し、表の列幅・画像の大きさも合わせ直して、画面の処理が一段落する）までの間、
+            // 回る輪を表示する（組み直しの間は画面の処理が止まるため、別のスレッドで表示する。BusyIndicator）
+            ShowBusyIndicator(area);
+            // （まだドラッグの途中なら、次にマウスを止めた時にすぐに表示できるよう、見えない状態で用意したままにする）
+            Dispatcher.BeginInvoke(new Action(() => m_busyIndicator?.Hide(m_windowSizeMovingFlg)),
+                System.Windows.Threading.DispatcherPriority.ApplicationIdle);
             area.ClearValue(WidthProperty);
             area.ClearValue(HeightProperty);
             RestoreLocalValue(area, HorizontalAlignmentProperty, m_frozenEditorAreaHorizontalAlignment);
             RestoreLocalValue(area, VerticalAlignmentProperty, m_frozenEditorAreaVerticalAlignment);
+        }
+
+        /// <summary>時間のかかる表示の更新の間に表示する、回る輪（最初に表示する時に作る。OnClosed で閉じる）。</summary>
+        private BusyIndicator m_busyIndicator;
+
+        /// <summary>編集ペインの真ん中に、回る輪を表示する（UnfreezeEditorAreaSize）。</summary>
+        /// <param name="a_area">編集ペインの領域（大きさを止めていた Grid）。真ん中は、その外側（大きさを止めていない
+        /// 編集ペインの枠）の、今の大きさで決める。</param>
+        private void ShowBusyIndicator(FrameworkElement a_area)
+        {
+            try
+            {
+                FrameworkElement pane = a_area.Parent as FrameworkElement ?? a_area;
+                if (pane.ActualWidth <= 0 || pane.ActualHeight <= 0 || null == PresentationSource.FromVisual(pane))
+                {
+                    return;
+                }
+                Point centerPx = pane.PointToScreen(new Point(pane.ActualWidth / 2, pane.ActualHeight / 2));
+                double dpiScale = VisualTreeHelper.GetDpi(this).DpiScaleX;
+                m_busyIndicator ??= new BusyIndicator();
+                m_busyIndicator.Show(centerPx, dpiScale);
+            }
+            catch (Exception ex)
+            {
+                // 回る輪を表示できなくても、表示の更新には関係ないため、記録だけする
+                DebugLogger.Log($"ShowBusyIndicator: 回る輪を表示できなかった {ex.Message}");
+            }
         }
 
         /// <summary>ReadLocalValue で読んでおいたローカルの値を戻す（設定されていなかった時は、ローカルの値を消す）。</summary>
