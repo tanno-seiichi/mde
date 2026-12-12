@@ -147,6 +147,9 @@
                 <MenuItem x:Name="m_languageEnMenuItem" Header="English(_N)"
                           IsCheckable="True" Click="LanguageEnChecked"/>
                 <Separator/>
+                <!-- 大きな文書で、ウィンドウの縁をドラッグしている間は中身を止める（MainWindow.WindowSizeMoveHook）、大きな文書の
+                     表の数・行数（dialog\ResizeSettingsDialog） -->
+                <MenuItem Header="ウィンドウの大きさを変える時の設定…(_Z)" common:Loc.En="Window Resi_zing Settings…" Click="ResizeSettingsMenuClick"/>
                 <MenuItem x:Name="m_debugLogMenuItem" Header="デバッグログを有効にする(_D)" common:Loc.En="Enable _Debug Log"
                           IsCheckable="True" Click="DebugLogMenuItemChecked"/>
             </MenuItem>

@@ -89,6 +89,7 @@ the window it was opened from. When you open a folder with "Open Folder…", the
 | Display style | "View" → "Display Style" ("GitHub Style" or "VS Code Style"). The part of the document you are looking at stays in view when you switch |
 | Language | "View" → "Language" ("日本語" or "English"). At first, mde follows the Windows display language (English unless it is Japanese). Once you switch, mde starts in that language from then on. "Help" → "Open Readme" (`F1`) opens the README in the language of the screen (this document or the Japanese version) |
 | Text width | "View" → "Text Width" ("Readable Width (Max 884px)": the text is placed in the center at most 884px wide (the same as mdew and mdee); "Fit to Editor Pane": the text fills the width of the editor pane (default)) |
+| Resizing the window | For a large document (for example, one with many tables), the content stays as it is while you drag the window edge (so that the edge keeps up with the mouse), and is fitted when you stop or release the mouse. You can change the number of tables and lines that makes a document large (by default 10 tables or 1000 lines; either one is enough) with "View" → "Window Resizing Settings…" |
 
 If you try to close or switch a file that has unsaved changes, mde asks whether to save it. When you close a
 window, "… has been modified. Save before closing?" appears: "Yes" saves and closes, "No" closes without

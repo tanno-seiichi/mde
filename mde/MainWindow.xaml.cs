@@ -337,6 +337,9 @@ namespace mde
             m_pdfMarginLeft = m_savedSettings.PdfMarginLeft > 0 ? m_savedSettings.PdfMarginLeft : 80;
             m_pdfMarginRight = m_savedSettings.PdfMarginRight > 0 ? m_savedSettings.PdfMarginRight : 80;
             m_pdfRepeatTableHeaderFlg = m_savedSettings.PdfRepeatTableHeaderFlg;
+            // ウィンドウの縁をドラッグしている間は中身を止める「大きな文書」の、表の数・行数（WindowSizeMoveHook）
+            m_resizeDeferTableCount = m_savedSettings.ResizeDeferTableCount > 0 ? m_savedSettings.ResizeDeferTableCount : DEFAULT_RESIZE_DEFER_TABLE_COUNT;
+            m_resizeDeferLineCount = m_savedSettings.ResizeDeferLineCount > 0 ? m_savedSettings.ResizeDeferLineCount : DEFAULT_RESIZE_DEFER_LINE_COUNT;
             // 画面の文字の言語（メニュー「表示」→「言語」）。言語はすべてのウィンドウで共通のため、最初のウィンドウを
             // 開く時だけ、設定（決まっていなければ Windows の表示言語）から決める
             if (!s_languageInitializedFlg)
@@ -970,6 +973,8 @@ namespace mde
                 PdfMarginLeft = m_pdfMarginLeft,
                 PdfMarginRight = m_pdfMarginRight,
                 PdfRepeatTableHeaderFlg = m_pdfRepeatTableHeaderFlg,
+                ResizeDeferTableCount = m_resizeDeferTableCount,
+                ResizeDeferLineCount = m_resizeDeferLineCount,
                 UiLanguage = uiLanguage,
                 UiLanguageSelectedFlg = uiLanguageSelectedFlg,
                 RecentFiles = m_recentFiles,
@@ -5037,7 +5042,9 @@ namespace mde
         }
 
         /// <summary>エディタの幅が変わったら、画像のサイズ調整と、未調整（自動計算）の表の
-        /// 列幅の再計算をやり直す。</summary>
+        /// 列幅の再計算をやり直す。高さだけが変わった時は何もしない（画像・表の幅は高さに関係しないため）。
+        /// 大きな文書でウィンドウの縁をドラッグしている間は、編集ペインの大きさを止めておくので（FreezeEditorAreaSize）、
+        /// ドラッグを止めた時・終えた時にだけ呼ばれる。</summary>
         /// <param name="a_sender">イベントの発生元。</param>
         /// <param name="a_args">イベントの引数。</param>
         private void EditorSizeChanged(object a_sender, SizeChangedEventArgs a_args)
@@ -5047,7 +5054,7 @@ namespace mde
                 return; // InitializeComponent中の発火に対するガード
             }
             // PDFの書き出しの間は、編集ペインを隠している（幅が 0 になる）だけのため、何もしない（ExportPdfBtnClick）
-            if (m_isSourceModeFlg || m_exportingPdfFlg)
+            if (m_isSourceModeFlg || m_exportingPdfFlg || !a_args.WidthChanged)
             {
                 return;
             }
@@ -5055,6 +5062,234 @@ namespace mde
             // 除いた幅に合わせるため）
             ApplyDocumentWidth();
             RefreshImageAndTableWidths();
+        }
+
+        // ======================================================================
+        //  ウィンドウの縁をドラッグして大きさを変える時（大きな文書では、ウィンドウの縁はマウスに付いてこさせ、中身は
+        //  後から合わせる）
+        // ======================================================================
+
+        /// <summary>ウィンドウの大きさ・位置を変えるドラッグを始めた時に届くメッセージ。</summary>
+        private const int WM_ENTERSIZEMOVE = 0x0231;
+        /// <summary>ウィンドウの大きさ・位置を変えるドラッグを終えた時に届くメッセージ。</summary>
+        private const int WM_EXITSIZEMOVE = 0x0232;
+        /// <summary>ウィンドウの縁をドラッグして、大きさを変えようとしている時（大きさが変わる前）に届くメッセージ。</summary>
+        private const int WM_SIZING = 0x0214;
+
+        /// <summary>ドラッグの途中でマウスを止めた時に、中身（編集ペイン）を今の大きさに合わせるまでの時間（ms）。</summary>
+        private const int RESIZE_CATCH_UP_DELAY_MS = 250;
+
+        /// <summary>「大きな文書」とする表の数の既定値（メニュー「表示」→「ウィンドウの大きさを変える時の設定…」。
+        /// AppSettings.ResizeDeferTableCount）。</summary>
+        public const int DEFAULT_RESIZE_DEFER_TABLE_COUNT = 10;
+        /// <summary>「大きな文書」とする行数の既定値（AppSettings.ResizeDeferLineCount）。</summary>
+        public const int DEFAULT_RESIZE_DEFER_LINE_COUNT = 1000;
+
+        /// <summary>表の数がこの数以上の文書を「大きな文書」とし、ウィンドウの縁をドラッグしている間は中身を止める
+        /// （メニュー「表示」→「ウィンドウの大きさを変える時の設定…」で変えられる）。</summary>
+        private int m_resizeDeferTableCount = DEFAULT_RESIZE_DEFER_TABLE_COUNT;
+        /// <summary>行数（CountDocumentSize）がこの数以上の文書を「大きな文書」とする。</summary>
+        private int m_resizeDeferLineCount = DEFAULT_RESIZE_DEFER_LINE_COUNT;
+
+        /// <summary>ウィンドウの縁・タイトルバーをドラッグして、大きさ・位置を変えている最中か（WM_ENTERSIZEMOVE～
+        /// WM_EXITSIZEMOVE）。</summary>
+        private bool m_windowSizeMovingFlg;
+
+        /// <summary>今のドラッグの間、編集ペインの大きさを止めるか（ドラッグを始めた時に、文書の大きさで決める）。</summary>
+        private bool m_deferResizeFlg;
+
+        /// <summary>大きさを止めている編集ペインの領域（編集ペインとソースモードの入力欄を入れている Grid。止めていなければ
+        /// null。FreezeEditorAreaSize）。</summary>
+        private FrameworkElement m_frozenEditorArea;
+
+        /// <summary>止める前の、編集ペインの領域の横・縦の配置（ローカルの値。設定されていなければ UnsetValue）。</summary>
+        private object m_frozenEditorAreaHorizontalAlignment;
+        private object m_frozenEditorAreaVerticalAlignment;
+
+        /// <summary>ドラッグの途中でマウスを止めた時に、中身を今の大きさに合わせるためのタイマー（WindowSizeMoveHook）。</summary>
+        private System.Windows.Threading.DispatcherTimer m_resizeCatchUpTimer;
+
+        /// <summary>ウィンドウを作った時：大きさ・位置を変えるドラッグの始まり・途中・終わりを受け取るようにする
+        /// （WindowSizeMoveHook）。</summary>
+        /// <param name="a_args">イベントの引数。</param>
+        protected override void OnSourceInitialized(EventArgs a_args)
+        {
+            base.OnSourceInitialized(a_args);
+            (PresentationSource.FromVisual(this) as System.Windows.Interop.HwndSource)?.AddHook(WindowSizeMoveHook);
+        }
+
+        /// <summary>
+        /// 大きな文書（IsLargeDocumentForResize）でウィンドウの縁をドラッグして大きさを変えている間は、編集ペインの大きさを
+        /// 止めておき（FreezeEditorAreaSize）、ウィンドウの縁だけをマウスに付いてこさせる。文書は、編集ペインの幅が変わる
+        /// たびに、WPF が文書全体を組み直す（折り返し・表のレイアウト）ため、大きな文書でドラッグ中に毎回組み直すと、
+        /// ウィンドウの縁がマウスに追い付かなくなっていた。マウスを止めた時（RESIZE_CATCH_UP_DELAY_MS の間、大きさが
+        /// 変わらなかった時）と、ドラッグを終えた時に、編集ペインを今の大きさに合わせる（中身が後から付いてくる。
+        /// EditorSizeChanged で、表の列幅・画像の大きさも合わせ直す）。小さな文書は、今まで通りドラッグに合わせて組み直す。
+        /// タイトルバーのドラッグ（移動だけ）では、大きさは変わらないので何もしない。
+        /// </summary>
+        /// <returns>常に IntPtr.Zero（メッセージは処理済みにしない）。</returns>
+        private IntPtr WindowSizeMoveHook(IntPtr a_hwnd, int a_msg, IntPtr a_wParam, IntPtr a_lParam, ref bool a_handled)
+        {
+            if (WM_ENTERSIZEMOVE == a_msg)
+            {
+                m_windowSizeMovingFlg = true;
+                m_deferResizeFlg = IsLargeDocumentForResize();
+            }
+            else if (WM_SIZING == a_msg && m_windowSizeMovingFlg && m_deferResizeFlg)
+            {
+                FreezeEditorAreaSize();
+                if (null == m_resizeCatchUpTimer)
+                {
+                    m_resizeCatchUpTimer = new System.Windows.Threading.DispatcherTimer
+                    {
+                        Interval = TimeSpan.FromMilliseconds(RESIZE_CATCH_UP_DELAY_MS),
+                    };
+                    m_resizeCatchUpTimer.Tick += (s, e) =>
+                    {
+                        m_resizeCatchUpTimer.Stop();
+                        UnfreezeEditorAreaSize(); // 次に大きさを変え始めた時（WM_SIZING）に、また止める
+                    };
+                }
+                // マウスを動かしている間は、タイマーをやり直す（止まってから RESIZE_CATCH_UP_DELAY_MS たったら合わせる）
+                m_resizeCatchUpTimer.Stop();
+                m_resizeCatchUpTimer.Start();
+            }
+            else if (WM_EXITSIZEMOVE == a_msg)
+            {
+                m_windowSizeMovingFlg = false;
+                m_resizeCatchUpTimer?.Stop();
+                UnfreezeEditorAreaSize();
+            }
+            return IntPtr.Zero;
+        }
+
+        /// <summary>今の文書が、ウィンドウの縁をドラッグしている間は中身を止める「大きな文書」か（表の数・行数のどちらかが、
+        /// メニュー「表示」→「ウィンドウの大きさを変える時の設定…」の数以上）。</summary>
+        /// <returns>大きな文書なら true。</returns>
+        private bool IsLargeDocumentForResize()
+        {
+            CountDocumentSize(m_editor.Document.Blocks, out int tables, out int lines);
+            return tables >= m_resizeDeferTableCount || lines >= m_resizeDeferLineCount;
+        }
+
+        /// <summary>
+        /// 文書の大きさ（表の数・行数）を数える。行数は、Markdown のソースのおおよその行数（段落・見出し・箇条書きの項目・
+        /// コードブロックの行は1行ずつ、表は行の数＋区切りの行。空行は数えない）。大きな表を分けたかたまり（TableChunks）は、
+        /// 1つの表として数える。
+        /// </summary>
+        /// <param name="a_blocks">数えるブロックの一覧。</param>
+        /// <param name="a_tables">表の数を受け取る。</param>
+        /// <param name="a_lines">行数を受け取る。</param>
+        private static void CountDocumentSize(BlockCollection a_blocks, out int a_tables, out int a_lines)
+        {
+            a_tables = 0;
+            a_lines = 0;
+            var stack = new Stack<Block>();
+            for (Block block = a_blocks.LastBlock; null != block; block = block.PreviousBlock)
+            {
+                stack.Push(block);
+            }
+            while (0 < stack.Count)
+            {
+                Block block = stack.Pop();
+                if (block is Table table)
+                {
+                    if (ReferenceEquals(TableChunks.GetHead(table), table))
+                    {
+                        a_tables++;
+                        a_lines++; // 区切りの行（|---|）
+                    }
+                    foreach (TableRowGroup group in table.RowGroups)
+                    {
+                        a_lines += group.Rows.Count;
+                    }
+                }
+                else if (block is List list)
+                {
+                    for (ListItem item = list.ListItems.LastListItem; null != item; item = item.PreviousListItem)
+                    {
+                        for (Block child = item.Blocks.LastBlock; null != child; child = child.PreviousBlock)
+                        {
+                            stack.Push(child);
+                        }
+                    }
+                }
+                else if (block is Section section)
+                {
+                    for (Block child = section.Blocks.LastBlock; null != child; child = child.PreviousBlock)
+                    {
+                        stack.Push(child);
+                    }
+                }
+                else
+                {
+                    a_lines++; // 段落・画像等
+                }
+            }
+        }
+
+        /// <summary>メニュー「表示」→「ウィンドウの大きさを変える時の設定…」：大きな文書とする表の数・行数を変える
+        /// （次回起動時も同じ。OnClosed で設定に保存する）。</summary>
+        /// <param name="a_sender">メニュー項目。</param>
+        /// <param name="a_args">イベントの引数。</param>
+        private void ResizeSettingsMenuClick(object a_sender, RoutedEventArgs a_args)
+        {
+            var dialog = new ResizeSettingsDialog(m_resizeDeferTableCount, m_resizeDeferLineCount) { Owner = this };
+            if (true == dialog.ShowDialog())
+            {
+                m_resizeDeferTableCount = dialog.TableCount;
+                m_resizeDeferLineCount = dialog.LineCount;
+            }
+        }
+
+        /// <summary>編集ペインの領域（編集ペインとソースモードの入力欄を入れている Grid）の大きさを、今の大きさに止める。
+        /// ウィンドウを広げた分は空き、縮めた分は隠れる（UnfreezeEditorAreaSize で合わせる）。止めている間は、編集ペインの
+        /// 中身を組み直さない（大きさの決め方の条件が変わらないため）。</summary>
+        private void FreezeEditorAreaSize()
+        {
+            if (null != m_frozenEditorArea || !(m_editor.Parent is FrameworkElement area) ||
+                area.ActualWidth <= 0 || area.ActualHeight <= 0)
+            {
+                return;
+            }
+            m_frozenEditorAreaHorizontalAlignment = area.ReadLocalValue(HorizontalAlignmentProperty);
+            m_frozenEditorAreaVerticalAlignment = area.ReadLocalValue(VerticalAlignmentProperty);
+            area.Width = area.ActualWidth;
+            area.Height = area.ActualHeight;
+            area.HorizontalAlignment = HorizontalAlignment.Left;
+            area.VerticalAlignment = VerticalAlignment.Top;
+            m_frozenEditorArea = area;
+        }
+
+        /// <summary>止めていた編集ペインの領域の大きさを、元に戻す（今のウィンドウの大きさに合わせて組み直す）。</summary>
+        private void UnfreezeEditorAreaSize()
+        {
+            FrameworkElement area = m_frozenEditorArea;
+            if (null == area)
+            {
+                return;
+            }
+            m_frozenEditorArea = null;
+            area.ClearValue(WidthProperty);
+            area.ClearValue(HeightProperty);
+            RestoreLocalValue(area, HorizontalAlignmentProperty, m_frozenEditorAreaHorizontalAlignment);
+            RestoreLocalValue(area, VerticalAlignmentProperty, m_frozenEditorAreaVerticalAlignment);
+        }
+
+        /// <summary>ReadLocalValue で読んでおいたローカルの値を戻す（設定されていなかった時は、ローカルの値を消す）。</summary>
+        /// <param name="a_element">要素。</param>
+        /// <param name="a_property">プロパティ。</param>
+        /// <param name="a_value">読んでおいた値。</param>
+        private static void RestoreLocalValue(DependencyObject a_element, DependencyProperty a_property, object a_value)
+        {
+            if (DependencyProperty.UnsetValue == a_value)
+            {
+                a_element.ClearValue(a_property);
+            }
+            else
+            {
+                a_element.SetValue(a_property, a_value);
+            }
         }
 
         /// <summary>画像の大きさと、表の列幅を、今の本文の幅に合わせ直す（EditorSizeChanged・SetLimitDocWidthFlg）。</summary>

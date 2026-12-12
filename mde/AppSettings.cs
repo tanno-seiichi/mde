@@ -72,6 +72,15 @@ namespace mde
         /// 続く時、ページの先頭に見出しの行を表示する。false なら、ページの先頭の行の上に線を引く。既定は true。</summary>
         public bool PdfRepeatTableHeaderFlg { get; set; } = true;
 
+        /// <summary>メニュー「表示」→「ウィンドウの大きさを変える時の設定…」：表の数がこの数以上の文書は、ウィンドウの縁を
+        /// ドラッグしている間は中身を止め、マウスを止めた時・離した時に合わせる（MainWindow.WindowSizeMoveHook）。
+        /// 0 以下（この値の無い設定ファイル）は既定値（MainWindow.DEFAULT_RESIZE_DEFER_TABLE_COUNT）。</summary>
+        public int ResizeDeferTableCount { get; set; }
+
+        /// <summary>同じく、行数（Markdown のおおよその行数）がこの数以上の文書。0 以下は既定値
+        /// （MainWindow.DEFAULT_RESIZE_DEFER_LINE_COUNT）。</summary>
+        public int ResizeDeferLineCount { get; set; }
+
         /// <summary>メニュー「表示」→「デバッグログを有効にする」のチェック状態。既定は無効。</summary>
         public bool DebugLogEnabledFlg { get; set; } = false;
 
