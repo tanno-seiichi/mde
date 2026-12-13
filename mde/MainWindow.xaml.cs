@@ -5077,6 +5077,22 @@ namespace mde
         private const int WM_EXITSIZEMOVE = 0x0232;
         /// <summary>ウィンドウの縁をドラッグして、大きさを変えようとしている時（大きさが変わる前）に届くメッセージ。</summary>
         private const int WM_SIZING = 0x0214;
+        /// <summary>ウィンドウの大きさが変わった時に届くメッセージ（WPF が中身を組み直す前に、ここで受け取る）。</summary>
+        private const int WM_SIZE = 0x0005;
+        /// <summary>WM_SIZE の wParam：最小化された。</summary>
+        private const int SIZE_MINIMIZED = 1;
+        /// <summary>ウィンドウのメニュー・タイトルバーのボタン等で、最大化・元に戻す等をしようとした時に届くメッセージ。</summary>
+        private const int WM_SYSCOMMAND = 0x0112;
+        /// <summary>WM_SYSCOMMAND の wParam：最大化（タイトルバーのダブルクリックは、下位 4 ビットが付く）。</summary>
+        private const int SC_MAXIMIZE = 0xF030;
+        /// <summary>WM_SYSCOMMAND の wParam：元に戻す。</summary>
+        private const int SC_RESTORE = 0xF120;
+
+        /// <summary>前回の WM_SIZE の種類（wParam）と、ウィンドウの中の大きさ（物理的なピクセル）。最大化・元に戻す等で、
+        /// 大きさが本当に変わったかを調べる（WindowSizeMoveHook）。</summary>
+        private int m_lastSizeType = -1;
+        private int m_lastClientWidthPx;
+        private int m_lastClientHeightPx;
 
         /// <summary>ドラッグの途中でマウスを止めた時に、中身（編集ペイン）を今の大きさに合わせるまでの時間（ms）。</summary>
         private const int RESIZE_CATCH_UP_DELAY_MS = 250;
@@ -5118,6 +5134,13 @@ namespace mde
         {
             base.OnSourceInitialized(a_args);
             (PresentationSource.FromVisual(this) as System.Windows.Interop.HwndSource)?.AddHook(WindowSizeMoveHook);
+            // 最大化・元に戻す等で、前触れなく中身を合わせ直すことになっても、すぐに回る輪を表示できるよう、起動して手が
+            // 空いた時に、回る輪を前もって作っておく（BusyIndicator.Warm）
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                m_busyIndicator ??= new BusyIndicator();
+                m_busyIndicator.Warm();
+            }), System.Windows.Threading.DispatcherPriority.ApplicationIdle);
         }
 
         /// <summary>
@@ -5128,6 +5151,8 @@ namespace mde
         /// 変わらなかった時）と、ドラッグを終えた時に、編集ペインを今の大きさに合わせる（中身が後から付いてくる。
         /// EditorSizeChanged で、表の列幅・画像の大きさも合わせ直す）。小さな文書は、今まで通りドラッグに合わせて組み直す。
         /// タイトルバーのドラッグ（移動だけ）では、大きさは変わらないので何もしない。
+        /// 最大化・元に戻す・画面の端へのスナップ等、ドラッグ以外で大きさが変わった時（WM_SIZE）も、大きな文書なら、
+        /// いったん中身を止めてウィンドウの大きさだけを先に変え、それを表示し終えてから中身を合わせる（回る輪も表示する）。
         /// </summary>
         /// <returns>常に IntPtr.Zero（メッセージは処理済みにしない）。</returns>
         private IntPtr WindowSizeMoveHook(IntPtr a_hwnd, int a_msg, IntPtr a_wParam, IntPtr a_lParam, ref bool a_handled)
@@ -5145,22 +5170,22 @@ namespace mde
             }
             else if (WM_SIZING == a_msg && m_windowSizeMovingFlg && m_deferResizeFlg)
             {
-                FreezeEditorAreaSize();
-                if (null == m_resizeCatchUpTimer)
+                DeferResizeWhileMoving();
+            }
+            else if (WM_SIZE == a_msg)
+            {
+                OnWindowSizeMessage((int)a_wParam.ToInt64(), a_lParam);
+            }
+            else if (WM_SYSCOMMAND == a_msg)
+            {
+                int command = (int)(a_wParam.ToInt64() & 0xFFF0);
+                if ((SC_MAXIMIZE == command || SC_RESTORE == command) && WindowState.Minimized != WindowState &&
+                    IsLargeDocumentForResize())
                 {
-                    m_resizeCatchUpTimer = new System.Windows.Threading.DispatcherTimer
-                    {
-                        Interval = TimeSpan.FromMilliseconds(RESIZE_CATCH_UP_DELAY_MS),
-                    };
-                    m_resizeCatchUpTimer.Tick += (s, e) =>
-                    {
-                        m_resizeCatchUpTimer.Stop();
-                        UnfreezeEditorAreaSize(); // 次に大きさを変え始めた時（WM_SIZING）に、また止める
-                    };
+                    // この後の WM_SIZE で中身を合わせ直す時に、すぐに回る輪を表示できるよう、前もって用意しておく
+                    m_busyIndicator ??= new BusyIndicator();
+                    m_busyIndicator.Prepare();
                 }
-                // マウスを動かしている間は、タイマーをやり直す（止まってから RESIZE_CATCH_UP_DELAY_MS たったら合わせる）
-                m_resizeCatchUpTimer.Stop();
-                m_resizeCatchUpTimer.Start();
             }
             else if (WM_EXITSIZEMOVE == a_msg)
             {
@@ -5174,6 +5199,74 @@ namespace mde
                 UnfreezeEditorAreaSize();
             }
             return IntPtr.Zero;
+        }
+
+        /// <summary>ドラッグの途中で大きさが変わる時：編集ペインの大きさを止め、マウスを止めた時に合わせるタイマーを
+        /// やり直す（WindowSizeMoveHook・OnWindowSizeMessage）。</summary>
+        private void DeferResizeWhileMoving()
+        {
+            FreezeEditorAreaSize();
+            if (null == m_resizeCatchUpTimer)
+            {
+                m_resizeCatchUpTimer = new System.Windows.Threading.DispatcherTimer
+                {
+                    Interval = TimeSpan.FromMilliseconds(RESIZE_CATCH_UP_DELAY_MS),
+                };
+                m_resizeCatchUpTimer.Tick += (s, e) =>
+                {
+                    m_resizeCatchUpTimer.Stop();
+                    UnfreezeEditorAreaSize(); // 次に大きさを変え始めた時（WM_SIZING）に、また止める
+                };
+            }
+            // マウスを動かしている間は、タイマーをやり直す（止まってから RESIZE_CATCH_UP_DELAY_MS たったら合わせる）
+            m_resizeCatchUpTimer.Stop();
+            m_resizeCatchUpTimer.Start();
+        }
+
+        /// <summary>
+        /// ウィンドウの大きさが変わった時（WM_SIZE。WPF が中身を組み直す前）：ドラッグ以外（最大化・元に戻す・画面の端への
+        /// スナップ等）で大きさが変わり、大きな文書なら、いったん中身を止めて（FreezeEditorAreaSize）ウィンドウの大きさだけを
+        /// 先に変える。新しい大きさのウィンドウを表示し終えたら（Background）、中身を合わせる（UnfreezeEditorAreaSize。
+        /// 回る輪を表示する）。最小化・最小化から戻した時（中身の大きさは変わらない）は何もしない。
+        /// </summary>
+        /// <param name="a_type">WM_SIZE の wParam（SIZE_RESTORED・SIZE_MINIMIZED・SIZE_MAXIMIZED 等）。</param>
+        /// <param name="a_lParam">WM_SIZE の lParam（下位 16 ビットが幅、上位 16 ビットが高さ。物理的なピクセル）。</param>
+        private void OnWindowSizeMessage(int a_type, IntPtr a_lParam)
+        {
+            long size = a_lParam.ToInt64();
+            int width = (int)(size & 0xFFFF);
+            int height = (int)((size >> 16) & 0xFFFF);
+            bool wasMinimizedFlg = SIZE_MINIMIZED == m_lastSizeType;
+            bool hadSizeFlg = 0 < m_lastClientWidthPx && 0 < m_lastClientHeightPx;
+            bool changedFlg = width != m_lastClientWidthPx || height != m_lastClientHeightPx;
+            m_lastSizeType = a_type;
+            if (SIZE_MINIMIZED == a_type)
+            {
+                return;
+            }
+            m_lastClientWidthPx = width;
+            m_lastClientHeightPx = height;
+            // 起動した直後（前の大きさが無い）・最小化から戻した時・大きさが変わっていない時は何もしない
+            if (!hadSizeFlg || wasMinimizedFlg || !changedFlg || m_exportingPdfFlg)
+            {
+                return;
+            }
+            if (m_windowSizeMovingFlg)
+            {
+                // ドラッグの途中（最大化したウィンドウのタイトルバーをドラッグして元の大きさに戻した・画面の端へスナップ
+                // した等。縁のドラッグは WM_SIZING で止めている）
+                if (m_deferResizeFlg)
+                {
+                    DeferResizeWhileMoving();
+                }
+                return;
+            }
+            if (null != m_frozenEditorArea || !IsLargeDocumentForResize())
+            {
+                return;
+            }
+            FreezeEditorAreaSize();
+            Dispatcher.BeginInvoke(new Action(UnfreezeEditorAreaSize), System.Windows.Threading.DispatcherPriority.Background);
         }
 
         /// <summary>今の文書が、ウィンドウの縁をドラッグしている間は中身を止める「大きな文書」か（表の数・行数のどちらかが、

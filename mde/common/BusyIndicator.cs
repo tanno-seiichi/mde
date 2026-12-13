@@ -74,6 +74,45 @@ namespace mde.common
         private const int OFFSCREEN_POS = -32000;
 
         /// <summary>
+        /// 回る輪のスレッドとウィンドウを、前もって作っておく（表示はしない。メインのスレッドから呼ぶ。すぐに戻る）。
+        /// 最大化・元に戻す等、前触れなく時間のかかる更新が始まる時にも、すぐに表示できるようにするため（MainWindow の
+        /// 起動後、手が空いた時に呼ぶ）。
+        /// </summary>
+        public void Warm()
+        {
+            if (m_disposedFlg)
+            {
+                return;
+            }
+            EnsureThread().BeginInvoke(new Action(() =>
+            {
+                Window window = EnsureWindow();
+                if (window.IsVisible)
+                {
+                    return;
+                }
+                // 一度、見えない状態（透明・画面の外）で表示して、描画の準備も済ませてから隠す（表示し終えるまでの間に
+                // Prepare・Show が呼ばれた時は、隠さない）
+                m_warmingFlg = true;
+                window.Opacity = 0;
+                window.Show();
+                SetWindowPos(new WindowInteropHelper(window).Handle, IntPtr.Zero, OFFSCREEN_POS, OFFSCREEN_POS, 0, 0,
+                    SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+                window.Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    if (m_warmingFlg)
+                    {
+                        m_warmingFlg = false;
+                        window.Hide();
+                    }
+                }), DispatcherPriority.ContextIdle);
+            }), DispatcherPriority.Background);
+        }
+
+        /// <summary>Warm で見えない状態で表示している途中か（回る輪のスレッドだけで使う。Prepare・Show で false にする）。</summary>
+        private bool m_warmingFlg;
+
+        /// <summary>
         /// 前もって回る輪のウィンドウを作り、見えない状態（透明・画面の外）で表示しておく（メインのスレッドから呼ぶ。すぐに
         /// 戻る）。この後の Show で、すぐに見えるようにするため。
         /// </summary>
@@ -85,6 +124,7 @@ namespace mde.common
             }
             EnsureThread().BeginInvoke(new Action(() =>
             {
+                m_warmingFlg = false;
                 Window window = EnsureWindow();
                 if (!window.IsVisible)
                 {
@@ -114,6 +154,7 @@ namespace mde.common
             // ほかの処理より先に行う（Send）
             EnsureThread().BeginInvoke(new Action(() =>
             {
+                m_warmingFlg = false;
                 Window window = EnsureWindow();
                 if (!window.IsVisible)
                 {
